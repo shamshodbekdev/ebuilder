@@ -43,6 +43,7 @@ dev = [
 
 [project.scripts]
 ebuilder-api = "ebuilder.entrypoints.api:run"
+ebuilder-migrate = "ebuilder.entrypoints.migrate:run"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ebuilder"]
@@ -62,7 +63,9 @@ ignore = ["PLR0913", "PLR2004", "S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "PLR", "ARG"]
-"migrations/**" = ["ERA", "N999"]
+# Dishka resolves provider type hints at runtime, so these imports must stay real imports.
+"src/ebuilder/di.py" = ["TC"]
+"src/ebuilder/infrastructure/db/migrations/**" = ["ERA", "N999", "TC", "E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ebuilder"]

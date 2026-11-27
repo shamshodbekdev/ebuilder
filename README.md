@@ -198,9 +198,11 @@ erDiagram
                text external_id "UNIQUE per provider" }
     TRANSACTIONS { bigint id PK
                    bigint user_id FK
-                   bigint amount "signed tiyin"
+                   bigint amount "signed tiyin, append-only"
+                   bigint balance_after
                    text kind
-                   text idempotency_key UK }
+                   text idempotency_key UK
+                   uuid deposit_id FK "UNIQUE when set" }
 ```
 
 ---
@@ -210,7 +212,8 @@ erDiagram
 ```
 .
 ├── src/ebuilder/          # application package (see CLAUDE.md §1)
-├── tests/                 # unit tests (fast, in-memory fakes)
+├── tests/unit/            # fast tests, no I/O (domain rules, config, HTTP app)
+├── tests/integration/     # real PostgreSQL: repositories, ledger concurrency, migrations
 ├── deploy/nginx/          # edge proxy image: TLS, rate limits, Telegram allow-list
 ├── deploy/scripts/        # operational scripts (certificate issuance)
 ├── Dockerfile             # multi-stage image shared by all Python services
@@ -226,7 +229,8 @@ erDiagram
 python3.11 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env          # fill in secrets
-make check                    # ruff + mypy + pytest
+make check                    # ruff + mypy + unit tests
+make test-integration         # repositories + ledger against a throwaway PostgreSQL (Docker)
 make run                      # uvicorn on :8000
 ```
 
@@ -241,6 +245,7 @@ deploy/scripts/issue-cert.sh admin@example.com   # first Let's Encrypt certifica
 | Service | Role | Exposure |
 |---|---|---|
 | `nginx` | TLS termination, HTTP→HTTPS redirect, rate limiting, Telegram IP allow-list on `/webhook/` | `:80`, `:443` |
+| `migrate` | One-shot `alembic upgrade head`; `api` starts only after it succeeds | internal only |
 | `api` | FastAPI + Aiogram webhooks (non-root, read-only FS, all capabilities dropped) | internal only |
 | `postgres` | PostgreSQL 16 (SCRAM auth) | internal network, no egress |
 | `redis` | FSM, cache and job queue (password, AOF, `noeviction`) | internal network, no egress |
@@ -263,7 +268,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 |---|---|
 | Project skeleton, config, logging, DI, health endpoint | ✅ |
 | Docker / Nginx deployment | ✅ |
-| Domain + database models, ledger | ⏳ |
+| Domain + database models, ledger | ✅ |
 | Checkout.uz integration | ⏳ |
 | HUMO Auto Pay listener | ⏳ |
 | Bot construction flow + templates | ⏳ |

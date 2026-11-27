@@ -58,6 +58,26 @@ services:
       timeout: 3s
       retries: 10
 
+  # One-shot: applies Alembic migrations, then exits. The api only starts after it succeeds,
+  # so the app never runs against an outdated schema.
+  migrate:
+    <<: *hardening
+    image: ebuilder:${IMAGE_TAG:-latest}
+    command: ["ebuilder-migrate", "upgrade", "head"]
+    restart: "no"
+    env_file: .env
+    environment:
+      APP__ENV: production
+      DB__HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      disable: true
+
   api:
     <<: *hardening
     build:
@@ -76,6 +96,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks: [backend, edge]
     read_only: true
     tmpfs:
