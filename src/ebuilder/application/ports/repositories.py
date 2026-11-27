@@ -43,7 +43,10 @@ class BotRepository(Protocol):
         """Non-deleted bots of an owner, newest first."""
         ...
 
-    async def add(self, bot: Bot) -> None: ...
+    async def add(self, bot: Bot) -> None:
+        """Insert a bot. Raises ``DuplicateBotError`` if the Telegram bot is already live on
+        the platform (or the webhook id collides)."""
+        ...
 
     async def save(self, bot: Bot) -> None: ...
 
@@ -87,3 +90,7 @@ class DepositRepository(Protocol):
 
 class DuplicateDepositError(Exception):
     """Raised by ``DepositRepository.add`` on a uniqueness conflict."""
+
+
+class DuplicateBotError(Exception):
+    """Raised by ``BotRepository.add`` on a uniqueness conflict."""

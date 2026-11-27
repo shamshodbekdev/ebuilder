@@ -8,7 +8,7 @@ import pytest
 from alembic import command
 from sqlalchemy.exc import IntegrityError
 
-from ebuilder.application.ports.repositories import DuplicateDepositError
+from ebuilder.application.ports.repositories import DuplicateBotError, DuplicateDepositError
 from ebuilder.domain.billing.entities import Deposit, DepositStatus, PaymentProvider
 from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.shared.money import Money
@@ -110,7 +110,7 @@ async def test_telegram_bot_can_be_reregistered_only_after_deletion(
         await uow.commit()
 
     async with SqlAlchemyUnitOfWork(session_factory) as uow:
-        with pytest.raises(IntegrityError, match="uq_bots_telegram_bot_id_live"):
+        with pytest.raises(DuplicateBotError, match="uq_bots_telegram_bot_id_live"):
             await uow.bots.add(new_bot(owner.id))
 
     async with SqlAlchemyUnitOfWork(session_factory) as uow:

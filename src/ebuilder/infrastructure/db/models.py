@@ -98,7 +98,8 @@ class BotModel(TimestampMixin, Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('active', 'suspended', 'disabled', 'deleted')", name="status_valid"
+            "status IN ('pending', 'active', 'suspended', 'disabled', 'deleted')",
+            name="status_valid",
         ),
         # A Telegram bot can be attached to the platform only once at a time; deleted rows
         # are kept for history and must not block re-registration.

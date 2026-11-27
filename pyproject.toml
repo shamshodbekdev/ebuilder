@@ -68,7 +68,8 @@ select = [
     "S", "ASYNC", "DTZ", "T20", "PL", "RUF", "TID", "TCH", "ERA",
 ]
 # PLR0911: use cases return one explicit outcome per branch; early returns read best there.
-ignore = ["PLR0911", "PLR0913", "PLR2004", "S101"]
+# PLR0913/PLR0917: DI constructors take one parameter per collaborator by design.
+ignore = ["PLR0911", "PLR0913", "PLR0917", "PLR2004", "S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "PLR", "ARG"]

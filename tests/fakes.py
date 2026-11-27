@@ -19,7 +19,12 @@ from ebuilder.application.ports.payments import (
     ProviderPayment,
     ProviderPaymentStatus,
 )
-from ebuilder.application.ports.repositories import DuplicateDepositError
+from ebuilder.application.ports.repositories import DuplicateBotError, DuplicateDepositError
+from ebuilder.application.ports.telegram import (
+    BotIdentity,
+    InvalidBotTokenError,
+    TelegramApiError,
+)
 from ebuilder.domain.billing.entities import (
     Balance,
     Deposit,
@@ -110,12 +115,14 @@ class _Bots:
         return copy.deepcopy(self._s.bots.get(bot_id))
 
     async def get_by_webhook_id(self, webhook_id: str) -> Bot | None:
-        return next((b for b in self._s.bots.values() if b.webhook_id == webhook_id), None)
+        return next(
+            (copy.deepcopy(b) for b in self._s.bots.values() if b.webhook_id == webhook_id), None
+        )
 
     async def get_live_by_telegram_id(self, telegram_bot_id: int) -> Bot | None:
         return next(
             (
-                b
+                copy.deepcopy(b)
                 for b in self._s.bots.values()
                 if b.telegram_bot_id == telegram_bot_id and b.status.value != "deleted"
             ),
@@ -123,9 +130,17 @@ class _Bots:
         )
 
     async def list_by_owner(self, owner_id: UserId) -> Sequence[Bot]:
-        return [b for b in self._s.bots.values() if b.owner_id == owner_id]
+        return [
+            copy.deepcopy(b)
+            for b in self._s.bots.values()
+            if b.owner_id == owner_id and b.status.value != "deleted"
+        ]
 
     async def add(self, bot: Bot) -> None:
+        for b in self._s.bots.values():
+            live_clash = b.telegram_bot_id == bot.telegram_bot_id and b.status.value != "deleted"
+            if live_clash or b.webhook_id == bot.webhook_id:
+                raise DuplicateBotError("conflict")
         self._s.bots[bot.id] = copy.deepcopy(bot)
 
     async def save(self, bot: Bot) -> None:
@@ -337,3 +352,40 @@ class FakeCheckoutGateway:
         self.payments[external_id] = replace(
             current, status=status, amount=amount or current.amount
         )
+
+
+class FakeTelegramApi:
+    """Records Bot API calls; tokens map to identities via ``register``."""
+
+    def __init__(self) -> None:
+        self.identities: dict[str, BotIdentity] = {}
+        self.webhooks: dict[str, dict[str, object]] = {}
+        self.deleted: list[str] = []
+        self.fail_set_webhook = False
+        self.fail_get_me = False
+
+    def register(self, token: str, bot_id: int, username: str) -> None:
+        self.identities[token] = BotIdentity(id=bot_id, username=username, first_name=username)
+
+    async def get_me(self, token: str) -> BotIdentity:
+        if self.fail_get_me:
+            raise TelegramApiError("down")
+        try:
+            return self.identities[token]
+        except KeyError:
+            raise InvalidBotTokenError("unknown token") from None
+
+    async def set_webhook(
+        self, token: str, *, url: str, secret_token: str, allowed_updates: Sequence[str]
+    ) -> None:
+        if self.fail_set_webhook:
+            raise TelegramApiError("down")
+        self.webhooks[token] = {
+            "url": url,
+            "secret_token": secret_token,
+            "allowed_updates": list(allowed_updates),
+        }
+
+    async def delete_webhook(self, token: str, *, drop_pending_updates: bool = False) -> None:
+        self.webhooks.pop(token, None)
+        self.deleted.append(token)

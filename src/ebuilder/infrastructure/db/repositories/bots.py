@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from ebuilder.application.ports.repositories import DuplicateBotError
 from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.users.entities import UserId
 from ebuilder.infrastructure.db.models import BotModel
@@ -12,6 +14,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from sqlalchemy.ext.asyncio import AsyncSession
+
+
+_UNIQUE_CONSTRAINTS = ("uq_bots_telegram_bot_id_live", "uq_bots_webhook_id")
 
 
 class SqlBotRepository:
@@ -46,8 +51,15 @@ class SqlBotRepository:
     async def add(self, bot: Bot) -> None:
         row = BotModel(id=bot.id)
         _apply(bot, row)
-        self._session.add(row)
-        await self._session.flush()
+        try:
+            # Savepoint: the caller can recover (e.g. compensate) after a uniqueness conflict.
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
+        except IntegrityError as exc:
+            if any(name in str(exc.orig) for name in _UNIQUE_CONSTRAINTS):
+                raise DuplicateBotError(str(exc.orig)) from exc
+            raise
         await self._session.refresh(row, ["created_at"])
         bot.created_at = row.created_at
 

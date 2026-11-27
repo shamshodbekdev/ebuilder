@@ -110,3 +110,21 @@ def test_rotate_token_requires_same_telegram_bot() -> None:
     deleted = replace(make(), status=BotStatus.DELETED)
     with pytest.raises(InvalidStateTransitionError):
         deleted.rotate_token(telegram_bot_id=777, ciphertext=b"new", fingerprint="x")
+
+
+def test_pending_bot_activation() -> None:
+    bot = make(status=BotStatus.PENDING, paid_until=NOW)
+    assert not bot.should_receive_updates
+    bot.activate(NOW + 30 * DAY)
+    assert bot.status is BotStatus.ACTIVE
+    assert bot.paid_until == NOW + 30 * DAY
+    with pytest.raises(InvalidStateTransitionError):
+        bot.activate(NOW + 60 * DAY)
+    with pytest.raises(ValidationError):
+        make(status=BotStatus.PENDING).activate(NOW.replace(tzinfo=None))
+
+
+def test_pending_reservation_can_be_released() -> None:
+    bot = make(status=BotStatus.PENDING)
+    bot.delete()
+    assert bot.status is BotStatus.DELETED

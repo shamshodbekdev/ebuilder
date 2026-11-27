@@ -23,6 +23,7 @@ _WEBHOOK_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
 class BotStatus(StrEnum):
+    PENDING = "pending"  # reserved while it is being provisioned; not yet paid or running
     ACTIVE = "active"
     SUSPENDED = "suspended"  # subscription ran out; webhook removed, data kept
     DISABLED = "disabled"  # stopped by the owner
@@ -93,6 +94,14 @@ class Bot:
             return True
         return False
 
+    def activate(self, paid_until: datetime) -> None:
+        """Finish provisioning: the first period has been paid."""
+        self._require(BotStatus.PENDING)
+        if paid_until.tzinfo is None:
+            raise ValidationError("paid_until must be timezone-aware")
+        self.paid_until = paid_until
+        self.status = BotStatus.ACTIVE
+
     def disable(self) -> None:
         self._require(BotStatus.ACTIVE, BotStatus.SUSPENDED)
         self.status = BotStatus.DISABLED
@@ -102,7 +111,7 @@ class Bot:
         self.status = BotStatus.ACTIVE if self.is_paid(now) else BotStatus.SUSPENDED
 
     def delete(self) -> None:
-        self._require(BotStatus.ACTIVE, BotStatus.SUSPENDED, BotStatus.DISABLED)
+        self._require(BotStatus.PENDING, BotStatus.ACTIVE, BotStatus.SUSPENDED, BotStatus.DISABLED)
         self.status = BotStatus.DELETED
 
     def rotate_token(self, *, telegram_bot_id: int, ciphertext: bytes, fingerprint: str) -> None:

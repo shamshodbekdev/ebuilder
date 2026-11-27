@@ -15,6 +15,8 @@ from dishka import AsyncContainer, Provider, Scope, from_context, make_async_con
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ebuilder import __version__
+from ebuilder.application.bots.catalog import DEFAULT_CATALOG
+from ebuilder.application.bots.create_bot import CreateBot
 from ebuilder.application.bots.webhooks import BotWebhooks
 from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
 from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
@@ -31,6 +33,7 @@ from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
+from ebuilder.domain.bots.catalog import Catalog
 from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -80,6 +83,24 @@ class TelegramProvider(Provider):
             str(settings.app.public_url),
             settings.telegram.tenant_webhook_key.get_secret_value().encode(),
         )
+
+
+class BotsProvider(Provider):
+    @provide(scope=Scope.APP)
+    def catalog(self) -> Catalog:
+        return DEFAULT_CATALOG
+
+    @provide(scope=Scope.REQUEST)
+    def create_bot(
+        self,
+        uow: UnitOfWork,
+        telegram: TelegramBotApi,
+        cipher: TokenCipher,
+        webhooks: BotWebhooks,
+        catalog: Catalog,
+        clock: Clock,
+    ) -> CreateBot:
+        return CreateBot(uow, telegram, cipher, webhooks, catalog, clock)
 
 
 class DatabaseProvider(Provider):
@@ -197,6 +218,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
         SecurityProvider(),
         TelegramProvider(),
         DatabaseProvider(),
+        BotsProvider(),
         BillingProvider(),
     ]
     if settings.checkout is not None:
