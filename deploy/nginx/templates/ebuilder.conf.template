@@ -61,6 +61,15 @@ server {
         proxy_pass http://ebuilder_api;
     }
 
+    # Checkout.uz payment callbacks. Their source IPs are not published, so there is no
+    # allow-list; the per-deposit HMAC in the URL authenticates the call inside the app.
+    location /payments/checkout/webhook/ {
+        limit_req zone=general burst=20 nodelay;
+        limit_except GET POST { deny all; }
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://ebuilder_api;
+    }
+
     location = /health/live {
         limit_req zone=general burst=20 nodelay;
         access_log off;

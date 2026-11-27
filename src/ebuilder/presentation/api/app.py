@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from ebuilder import __version__
 from ebuilder.config import Environment, Settings
 from ebuilder.presentation.api.middleware import RequestContextMiddleware
-from ebuilder.presentation.api.routes import health
+from ebuilder.presentation.api.routes import health, payments
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -50,6 +50,8 @@ def create_app(container: AsyncContainer, settings: Settings) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(Exception, _unhandled_exception)
     app.include_router(health.router)
+    if settings.checkout is not None:
+        app.include_router(payments.router)
     setup_dishka(container, app)
     return app
 

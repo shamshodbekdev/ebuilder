@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from ebuilder.domain.billing.entities import Deposit, DepositId, PaymentProvider
     from ebuilder.domain.bots.entities import Bot, BotId
+    from ebuilder.domain.shared.money import Money
     from ebuilder.domain.users.entities import TelegramUserId, User, UserId
 
 
@@ -56,6 +58,32 @@ class DepositRepository(Protocol):
         self, provider: PaymentProvider, external_id: str, *, for_update: bool = False
     ) -> Deposit | None: ...
 
-    async def add(self, deposit: Deposit) -> None: ...
+    async def find_pending_by_amount(
+        self, provider: PaymentProvider, amount: Money, *, for_update: bool = False
+    ) -> Deposit | None:
+        """The pending deposit with exactly this amount (unique per provider for HUMO)."""
+        ...
+
+    async def list_pending(
+        self, provider: PaymentProvider, *, created_before: datetime, limit: int
+    ) -> Sequence[Deposit]:
+        """Oldest-first pending deposits, for reconciliation with the provider."""
+        ...
+
+    async def expire_pending(self, provider: PaymentProvider, *, expired_before: datetime) -> int:
+        """Bulk-expire pending deposits whose ``expires_at`` is before the cutoff.
+
+        Returns the number of deposits expired.
+        """
+        ...
+
+    async def add(self, deposit: Deposit) -> None:
+        """Insert a deposit. Raises ``DuplicateDepositError`` when it would violate a
+        uniqueness rule (e.g. a pending HUMO deposit with the same amount)."""
+        ...
 
     async def save(self, deposit: Deposit) -> None: ...
+
+
+class DuplicateDepositError(Exception):
+    """Raised by ``DepositRepository.add`` on a uniqueness conflict."""

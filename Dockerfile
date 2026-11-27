@@ -16,6 +16,12 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /build
 
+# git: humo_auto_pay is installed from its repository at a pinned commit.
+# Only the builder stage has it; the runtime image stays without build tools.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
+
 # Dependency layer first: only invalidated when pyproject.toml changes.
 COPY pyproject.toml README.md ./
 RUN mkdir -p src/ebuilder && touch src/ebuilder/__init__.py \
@@ -41,7 +47,10 @@ RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
 
 COPY --from=builder /wheels /wheels
-RUN pip install --no-index --find-links=/wheels ebuilder \
+# --no-deps: the builder stage already resolved and built every dependency into /wheels.
+# Resolving again would try to fetch the git-pinned humo_auto_pay, and this stage has no git.
+RUN pip install --no-index --no-deps /wheels/*.whl \
+ && pip check \
  && rm -rf /wheels
 
 WORKDIR /app

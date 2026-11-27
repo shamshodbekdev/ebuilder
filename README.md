@@ -145,22 +145,23 @@ sequenceDiagram
     rect rgb(235, 245, 255)
     note over U,L: Checkout.uz (Click / Payme / Plum)
     U->>API: Top up 50 000 UZS
-    API->>L: Deposit(pending, provider=checkout)
-    API->>CHK: create invoice
+    API->>L: Deposit(pending, provider=checkout) — committed first
+    API->>CHK: create_payment (Idempotency-Key = deposit id,<br/>webhook_url = /payments/checkout/webhook/{deposit}/{HMAC})
     CHK-->>U: payment page
-    CHK->>API: POST /payments/checkout/webhook (signed)
-    API->>API: verify signature · match deposit · check amount
-    API->>L: credit once (UNIQUE provider_txn_id) → Transaction + balance
-    API-->>U: ✅ balance credited
+    CHK->>API: webhook (unsigned, body ignored)
+    API->>API: verify HMAC token in URL (constant time)
+    API->>CHK: status_payment(uuid) — authenticated, authoritative
+    API->>L: lock deposit · check amount · credit once (ledger key = deposit id)
+    note over API,CHK: worker polls pending deposits every minute,<br/>so lost webhooks never lose money
     end
 
     rect rgb(240, 255, 240)
     note over U,L: HUMO Auto Pay
     U->>API: Top up via HUMO
-    API->>L: Deposit(pending, unique amount e.g. 50 017 UZS, TTL 15 min)
+    API->>L: Deposit(pending, unique amount e.g. 50 017 UZS)<br/>partial UNIQUE index on pending HUMO amounts
     API-->>U: "Transfer exactly 50 017 UZS to card ****"
-    H->>H: Telethon receives HUMO notification
-    H->>L: find pending deposit by unique amount → credit once
+    H->>H: humo_auto_pay (Telethon) parses @HUMOcardbot notification
+    H->>L: lock pending deposit with that amount → credit once<br/>(external id = Telegram message id, UNIQUE)
     end
 ```
 
@@ -246,6 +247,8 @@ deploy/scripts/issue-cert.sh admin@example.com   # first Let's Encrypt certifica
 |---|---|---|
 | `nginx` | TLS termination, HTTP→HTTPS redirect, rate limiting, Telegram IP allow-list on `/webhook/` | `:80`, `:443` |
 | `migrate` | One-shot `alembic upgrade head`; `api` starts only after it succeeds | internal only |
+| `worker` | arq jobs: Checkout.uz reconciliation (every minute), deposit expiry (every 5 min) | outbound only |
+| `humo` | HUMO auto-pay listener; one replica; opt-in via `--profile humo` | outbound only |
 | `api` | FastAPI + Aiogram webhooks (non-root, read-only FS, all capabilities dropped) | internal only |
 | `postgres` | PostgreSQL 16 (SCRAM auth) | internal network, no egress |
 | `redis` | FSM, cache and job queue (password, AOF, `noeviction`) | internal network, no egress |
@@ -256,6 +259,34 @@ challenges before a real one exists. `issue-cert.sh` refuses to run unless the d
 A record resolves to this host. Only explicitly routed paths are proxied (`/webhook/`,
 `/health/live`); everything else returns `404`, and TLS handshakes for unknown hostnames are
 rejected.
+
+## Payments
+
+Both providers are optional. Each one is enabled by the presence of its `CHECKOUT__*` /
+`HUMO__*` settings (see `.env.example`).
+
+**Checkout.uz (API v2).** Checkout.uz does not sign webhooks or document their payload, so
+eBuilder never trusts a webhook's content:
+
+1. every invoice gets its own webhook URL with an HMAC-SHA256 token of the deposit id,
+   checked in constant time;
+2. a valid call only *triggers* a status lookup over the authenticated API;
+3. the deposit row is locked, the provider amount must equal the deposit amount, and the
+   ledger credit is keyed by the deposit id, so duplicate or concurrent deliveries credit once;
+4. the worker reconciles pending deposits every minute, so a lost webhook never loses money.
+
+**HUMO auto-pay.** The `humo` service runs
+[`humo_auto_pay`](https://github.com/shamshodbekdev/humo_auto_pay) (pinned to v0.1.0) on a
+Telegram user session. Each deposit gets a unique amount (requested + 1–999 UZS). A
+partial unique index guarantees that no two pending HUMO deposits share an amount. An incoming
+transfer settles the deposit whose amount matches exactly. Transfers that match no deposit are
+never guessed: they are logged as `humo.unmatched_payment` for an operator.
+
+```bash
+# one-time: create the Telethon session (interactive; prints HUMO__SESSION_STRING)
+docker compose run --rm humo ebuilder-humo login
+docker compose --profile humo up -d humo
+```
 
 ## Configuration
 
@@ -269,8 +300,8 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | Project skeleton, config, logging, DI, health endpoint | ✅ |
 | Docker / Nginx deployment | ✅ |
 | Domain + database models, ledger | ✅ |
-| Checkout.uz integration | ⏳ |
-| HUMO Auto Pay listener | ⏳ |
+| Checkout.uz integration | ✅ |
+| HUMO Auto Pay listener | ✅ |
 | Bot construction flow + templates | ⏳ |
 
 ## Contributing

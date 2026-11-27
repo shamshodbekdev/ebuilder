@@ -26,6 +26,9 @@ dependencies = [
     "httpx>=0.27,<1",
     "arq>=0.26",
     "orjson>=3.10",
+    # HUMO card notifications (Telethon userbot). Pinned to the commit of tag v0.1.0:
+    # tags are mutable, commit hashes are not.
+    "humo_auto_pay @ git+https://github.com/shamshodbekdev/humo_auto_pay.git@2f39b3f135f3e5505d8e4fbfe2d27d1c4d8002ce",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +47,11 @@ dev = [
 [project.scripts]
 ebuilder-api = "ebuilder.entrypoints.api:run"
 ebuilder-migrate = "ebuilder.entrypoints.migrate:run"
+ebuilder-worker = "ebuilder.entrypoints.worker:run"
+ebuilder-humo = "ebuilder.entrypoints.humo:run"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ebuilder"]
@@ -59,13 +67,22 @@ select = [
     "E", "W", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RET", "PTH",
     "S", "ASYNC", "DTZ", "T20", "PL", "RUF", "TID", "TCH", "ERA",
 ]
-ignore = ["PLR0913", "PLR2004", "S101"]
+# PLR0911: use cases return one explicit outcome per branch; early returns read best there.
+ignore = ["PLR0911", "PLR0913", "PLR2004", "S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "PLR", "ARG"]
-# Dishka resolves provider type hints at runtime, so these imports must stay real imports.
+# Dishka and FastAPI resolve type hints at runtime, so these imports must stay real imports.
 "src/ebuilder/di.py" = ["TC"]
+"src/ebuilder/presentation/api/routes/**" = ["TC"]
 "src/ebuilder/infrastructure/db/migrations/**" = ["ERA", "N999", "TC", "E501"]
+
+[tool.ruff.lint.flake8-type-checking]
+# Pydantic needs field annotations at runtime.
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "ebuilder.infrastructure.payments.checkout_uz._Wire",
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ebuilder"]
@@ -80,7 +97,7 @@ packages = ["ebuilder"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["arq.*"]
+module = ["arq.*", "telethon.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

@@ -1,0 +1,339 @@
+"""In-memory implementations of application ports, for fast use-case tests.
+
+They follow the same contracts as the SQL adapters: changes become visible only on commit,
+ledger posting is idempotent by key, and debits cannot overdraw. The integration tests check
+the real adapters against the same behaviour.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Self
+
+from ebuilder.application.ports.ledger import PostingResult
+from ebuilder.application.ports.payments import (
+    Invoice,
+    PaymentGatewayError,
+    ProviderPayment,
+    ProviderPaymentStatus,
+)
+from ebuilder.application.ports.repositories import DuplicateDepositError
+from ebuilder.domain.billing.entities import (
+    Balance,
+    Deposit,
+    DepositId,
+    DepositStatus,
+    InsufficientFundsError,
+    LedgerEntry,
+    LedgerEntryId,
+    PaymentProvider,
+)
+from ebuilder.domain.shared.money import Money
+from ebuilder.domain.users.entities import TelegramUserId, User, UserId
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from types import TracebackType
+
+    from ebuilder.domain.bots.entities import Bot, BotId
+
+
+class FakeClock:
+    def __init__(self, now: datetime | None = None) -> None:
+        self.current = now or datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+
+    def now(self) -> datetime:
+        return self.current
+
+
+@dataclass
+class _State:
+    users: dict[UserId, User] = field(default_factory=dict)
+    balances: dict[UserId, int] = field(default_factory=dict)
+    deposits: dict[DepositId, Deposit] = field(default_factory=dict)
+    bots: dict[BotId, Bot] = field(default_factory=dict)
+    entries: list[LedgerEntry] = field(default_factory=list)
+
+
+class FakeDatabase:
+    """Committed state shared by every FakeUnitOfWork created from it."""
+
+    def __init__(self) -> None:
+        self.state = _State()
+        self.commits = 0
+
+    def add_user(self, telegram_id: int = 1, *, banned: bool = False) -> User:
+        uid = UserId(len(self.state.users) + 1)
+        user = User(id=uid, telegram_id=TelegramUserId(telegram_id), first_name="T")
+        if banned:
+            user.ban()
+        self.state.users[uid] = user
+        self.state.balances[uid] = 0
+        return user
+
+    def balance(self, user_id: UserId | None) -> int:
+        assert user_id is not None
+        return self.state.balances[user_id]
+
+
+class _Users:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def get(self, user_id: UserId) -> User | None:
+        return copy.deepcopy(self._s.users.get(user_id))
+
+    async def get_by_telegram_id(self, telegram_id: TelegramUserId) -> User | None:
+        return next(
+            (copy.deepcopy(u) for u in self._s.users.values() if u.telegram_id == telegram_id),
+            None,
+        )
+
+    async def add(self, user: User) -> User:
+        user.id = UserId(len(self._s.users) + 1)
+        self._s.users[user.id] = copy.deepcopy(user)
+        self._s.balances[user.id] = 0
+        return user
+
+    async def save(self, user: User) -> None:
+        assert user.id is not None
+        self._s.users[user.id] = copy.deepcopy(user)
+
+
+class _Bots:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def get(self, bot_id: BotId) -> Bot | None:
+        return copy.deepcopy(self._s.bots.get(bot_id))
+
+    async def get_by_webhook_id(self, webhook_id: str) -> Bot | None:
+        return next((b for b in self._s.bots.values() if b.webhook_id == webhook_id), None)
+
+    async def get_live_by_telegram_id(self, telegram_bot_id: int) -> Bot | None:
+        return next(
+            (
+                b
+                for b in self._s.bots.values()
+                if b.telegram_bot_id == telegram_bot_id and b.status.value != "deleted"
+            ),
+            None,
+        )
+
+    async def list_by_owner(self, owner_id: UserId) -> Sequence[Bot]:
+        return [b for b in self._s.bots.values() if b.owner_id == owner_id]
+
+    async def add(self, bot: Bot) -> None:
+        self._s.bots[bot.id] = copy.deepcopy(bot)
+
+    async def save(self, bot: Bot) -> None:
+        self._s.bots[bot.id] = copy.deepcopy(bot)
+
+
+class _Deposits:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def get(self, deposit_id: DepositId, *, for_update: bool = False) -> Deposit | None:
+        return copy.deepcopy(self._s.deposits.get(deposit_id))
+
+    async def get_by_external_id(
+        self, provider: PaymentProvider, external_id: str, *, for_update: bool = False
+    ) -> Deposit | None:
+        return next(
+            (
+                copy.deepcopy(d)
+                for d in self._s.deposits.values()
+                if d.provider is provider and d.external_id == external_id
+            ),
+            None,
+        )
+
+    async def find_pending_by_amount(
+        self, provider: PaymentProvider, amount: Money, *, for_update: bool = False
+    ) -> Deposit | None:
+        return next(
+            (
+                copy.deepcopy(d)
+                for d in self._s.deposits.values()
+                if d.provider is provider
+                and d.status is DepositStatus.PENDING
+                and d.amount == amount
+            ),
+            None,
+        )
+
+    async def list_pending(
+        self, provider: PaymentProvider, *, created_before: datetime, limit: int
+    ) -> Sequence[Deposit]:
+        found = [
+            copy.deepcopy(d)
+            for d in self._s.deposits.values()
+            if d.provider is provider
+            and d.status is DepositStatus.PENDING
+            and d.created_at < created_before
+        ]
+        return sorted(found, key=lambda d: d.created_at)[:limit]
+
+    async def expire_pending(self, provider: PaymentProvider, *, expired_before: datetime) -> int:
+        count = 0
+        for d in self._s.deposits.values():
+            if (
+                d.provider is provider
+                and d.status is DepositStatus.PENDING
+                and d.expires_at < expired_before
+            ):
+                d.status = DepositStatus.EXPIRED
+                count += 1
+        return count
+
+    async def add(self, deposit: Deposit) -> None:
+        for d in self._s.deposits.values():
+            same_external = (
+                deposit.external_id is not None
+                and d.provider is deposit.provider
+                and d.external_id == deposit.external_id
+            )
+            humo_clash = (
+                deposit.provider is PaymentProvider.HUMO
+                and d.provider is PaymentProvider.HUMO
+                and d.status is DepositStatus.PENDING
+                and d.amount == deposit.amount
+            )
+            if same_external or humo_clash:
+                raise DuplicateDepositError("conflict")
+        self._s.deposits[deposit.id] = copy.deepcopy(deposit)
+
+    async def save(self, deposit: Deposit) -> None:
+        self._s.deposits[deposit.id] = copy.deepcopy(deposit)
+
+
+class _Ledger:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def post(self, entry: LedgerEntry) -> PostingResult:
+        for existing in self._s.entries:
+            if existing.idempotency_key == entry.idempotency_key:
+                return PostingResult(entry=existing, applied=False)
+        new_balance = self._s.balances[entry.user_id] + entry.amount
+        if new_balance < 0:
+            raise InsufficientFundsError
+        self._s.balances[entry.user_id] = new_balance
+        posted = replace(
+            entry,
+            id=LedgerEntryId(len(self._s.entries) + 1),
+            balance_after=Money(new_balance),
+        )
+        self._s.entries.append(posted)
+        return PostingResult(entry=posted, applied=True)
+
+    async def balance(self, user_id: UserId) -> Balance:
+        return Balance(user_id=user_id, amount=Money(self._s.balances[user_id]))
+
+    async def history(
+        self, user_id: UserId, *, limit: int = 20, before_id: int | None = None
+    ) -> Sequence[LedgerEntry]:
+        rows = [e for e in reversed(self._s.entries) if e.user_id == user_id]
+        if before_id is not None:
+            rows = [e for e in rows if e.id is not None and e.id < before_id]
+        return rows[:limit]
+
+
+class FakeUnitOfWork:
+    """Works on a private copy of the database state; ``commit`` publishes it."""
+
+    def __init__(self, db: FakeDatabase) -> None:
+        self._db = db
+        self._work: _State | None = None
+
+    @property
+    def users(self) -> _Users:
+        return _Users(self._require())
+
+    @property
+    def bots(self) -> _Bots:
+        return _Bots(self._require())
+
+    @property
+    def deposits(self) -> _Deposits:
+        return _Deposits(self._require())
+
+    @property
+    def ledger(self) -> _Ledger:
+        return _Ledger(self._require())
+
+    async def __aenter__(self) -> Self:
+        if self._work is not None:
+            raise RuntimeError("unit of work is already active")
+        self._work = copy.deepcopy(self._db.state)
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self._work = None
+
+    async def commit(self) -> None:
+        self._db.state = copy.deepcopy(self._require())
+        self._db.commits += 1
+
+    async def rollback(self) -> None:
+        self._work = copy.deepcopy(self._db.state)
+
+    def _require(self) -> _State:
+        if self._work is None:
+            raise RuntimeError("unit of work is not active")
+        return self._work
+
+
+class FakeCheckoutGateway:
+    """Scriptable Checkout.uz stand-in."""
+
+    def __init__(self) -> None:
+        self.invoices: dict[DepositId, Invoice] = {}
+        self.payments: dict[str, ProviderPayment] = {}
+        self.fail_create = False
+        self.fail_status = False
+        self.status_calls = 0
+
+    async def create_invoice(
+        self,
+        *,
+        deposit_id: DepositId,
+        amount: Money,
+        description: str,
+        webhook_url: str,
+        expire_seconds: int,
+    ) -> Invoice:
+        if self.fail_create:
+            raise PaymentGatewayError("down")
+        invoice = self.invoices.get(deposit_id) or Invoice(
+            external_id=f"uuid-{deposit_id}", pay_url=f"https://checkout.uz/pay/{deposit_id}"
+        )
+        self.invoices[deposit_id] = invoice
+        self.payments.setdefault(
+            invoice.external_id,
+            ProviderPayment(invoice.external_id, ProviderPaymentStatus.PENDING, amount),
+        )
+        self.last_webhook_url = webhook_url
+        return invoice
+
+    async def get_payment(self, external_id: str) -> ProviderPayment:
+        self.status_calls += 1
+        if self.fail_status:
+            raise PaymentGatewayError("down")
+        return self.payments[external_id]
+
+    def set_status(
+        self, external_id: str, status: ProviderPaymentStatus, amount: Money | None = None
+    ) -> None:
+        current = self.payments[external_id]
+        self.payments[external_id] = replace(
+            current, status=status, amount=amount or current.amount
+        )

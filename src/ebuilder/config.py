@@ -10,7 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import cached_property
 
-from pydantic import BaseModel, Field, HttpUrl, SecretStr
+from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -70,6 +70,41 @@ class SecuritySettings(BaseModel):
     token_encryption_key: SecretStr
 
 
+class CheckoutSettings(BaseModel):
+    """Checkout.uz merchant API v2 (Click, Payme, Plum, ...)."""
+
+    api_key: SecretStr  # "Kassa kaliti" from the checkout.uz shop settings
+    base_url: HttpUrl = HttpUrl("https://checkout.uz/api/v2")
+    # Our own secret, used to sign per-deposit webhook URLs. Checkout.uz does not sign its
+    # webhooks, so this is what stops forged callbacks from reaching the confirmation logic.
+    webhook_secret: SecretStr = Field(min_length=32)
+    invoice_ttl_seconds: int = Field(default=3600, ge=60, le=432_000)
+    return_url: HttpUrl | None = None
+    timeout_seconds: float = Field(default=15.0, gt=0)
+
+
+class HumoSettings(BaseModel):
+    """HUMO card auto-pay through a Telethon user session (humo_auto_pay)."""
+
+    api_id: int
+    api_hash: SecretStr
+    # Telethon StringSession; kept in the environment because containers have a read-only FS.
+    # Empty until created with `ebuilder-humo login`; the listener refuses to start without it.
+    session_string: SecretStr | None = None
+    card_number: str = Field(pattern=r"^\d{16}$")  # shown to users as the transfer target
+    card_holder: str
+    bot_username: str = "@HUMOcardbot"
+    deposit_ttl_minutes: int = Field(default=15, ge=5, le=120)
+    # Pending deposits stay matchable this long after expiry, to catch slow transfers.
+    late_payment_grace_minutes: int = Field(default=30, ge=0, le=1440)
+
+    @field_validator("session_string", mode="before")
+    @classmethod
+    def _empty_session_is_none(cls, value: object) -> object:
+        # `HUMO__SESSION_STRING=` (left blank before login) must mean "no session".
+        return None if isinstance(value, str) and not value.strip() else value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -84,3 +119,6 @@ class Settings(BaseSettings):
     redis: RedisSettings = RedisSettings()
     telegram: TelegramSettings
     security: SecuritySettings
+    # Payment providers are optional: a provider is enabled only when its settings are present.
+    checkout: CheckoutSettings | None = None
+    humo: HumoSettings | None = None

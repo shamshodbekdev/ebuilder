@@ -8,16 +8,33 @@ resources it does not use.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
+import httpx
 from dishka import AsyncContainer, Provider, Scope, from_context, make_async_container, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from ebuilder import __version__
+from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
+from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
+from ebuilder.application.payments.create_humo_deposit import CreateHumoDeposit, HumoTransferTarget
+from ebuilder.application.payments.maintenance import (
+    ExpireStaleDeposits,
+    ReconcileCheckoutDeposits,
+)
+from ebuilder.application.payments.match_humo_payment import MatchHumoPayment
+from ebuilder.application.payments.webhook_urls import CheckoutWebhookUrls, WebhookTokenSigner
 from ebuilder.application.ports.clock import Clock
+from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.uow import UnitOfWork
-from ebuilder.config import Settings
+from ebuilder.config import CheckoutSettings, HumoSettings, Settings
 from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from ebuilder.infrastructure.payments.checkout_uz import CheckoutUzClient
+
+# How long a pending deposit stays matchable after its expiry when HUMO is not configured.
+DEFAULT_DEPOSIT_GRACE = timedelta(minutes=30)
 
 
 class ConfigProvider(Provider):
@@ -28,6 +45,16 @@ class ConfigProvider(Provider):
 
 class InfrastructureProvider(Provider):
     clock = provide(SystemClock, scope=Scope.APP, provides=Clock)
+
+    @provide(scope=Scope.APP)
+    async def http_client(self) -> AsyncIterator[httpx.AsyncClient]:
+        """One pooled client per process; adapters set their own per-call timeouts."""
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0),
+            headers={"User-Agent": f"ebuilder/{__version__}"},
+            follow_redirects=False,
+        ) as client:
+            yield client
 
 
 class DatabaseProvider(Provider):
@@ -46,18 +73,116 @@ class DatabaseProvider(Provider):
         return SqlAlchemyUnitOfWork(session_factory)
 
 
-def default_providers() -> tuple[Provider, ...]:
-    return (InfrastructureProvider(), DatabaseProvider())
+class BillingProvider(Provider):
+    """Provider-independent billing jobs."""
+
+    @provide(scope=Scope.REQUEST)
+    def expire_stale(
+        self, uow: UnitOfWork, clock: Clock, settings: Settings
+    ) -> ExpireStaleDeposits:
+        grace = (
+            timedelta(minutes=settings.humo.late_payment_grace_minutes)
+            if settings.humo
+            else DEFAULT_DEPOSIT_GRACE
+        )
+        return ExpireStaleDeposits(uow, clock, grace=grace)
+
+
+class CheckoutProvider(Provider):
+    """Checkout.uz bindings; registered only when ``settings.checkout`` is configured."""
+
+    @provide(scope=Scope.APP)
+    def checkout_settings(self, settings: Settings) -> CheckoutSettings:
+        if settings.checkout is None:  # pragma: no cover - guarded by default_providers
+            raise RuntimeError("Checkout.uz is not configured")
+        return settings.checkout
+
+    @provide(scope=Scope.APP)
+    def gateway(self, cfg: CheckoutSettings, http: httpx.AsyncClient) -> CheckoutGateway:
+        return CheckoutUzClient(cfg, http)
+
+    @provide(scope=Scope.APP)
+    def signer(self, cfg: CheckoutSettings) -> WebhookTokenSigner:
+        return WebhookTokenSigner(cfg.webhook_secret.get_secret_value().encode())
+
+    @provide(scope=Scope.APP)
+    def webhook_urls(self, settings: Settings, signer: WebhookTokenSigner) -> CheckoutWebhookUrls:
+        return CheckoutWebhookUrls(str(settings.app.public_url), signer)
+
+    @provide(scope=Scope.REQUEST)
+    def create_deposit(
+        self,
+        uow: UnitOfWork,
+        gateway: CheckoutGateway,
+        urls: CheckoutWebhookUrls,
+        clock: Clock,
+        cfg: CheckoutSettings,
+    ) -> CreateCheckoutDeposit:
+        return CreateCheckoutDeposit(
+            uow, gateway, urls, clock, timedelta(seconds=cfg.invoice_ttl_seconds)
+        )
+
+    @provide(scope=Scope.REQUEST)
+    def confirm_deposit(
+        self, uow: UnitOfWork, gateway: CheckoutGateway, clock: Clock
+    ) -> ConfirmCheckoutDeposit:
+        return ConfirmCheckoutDeposit(uow, gateway, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def reconcile(
+        self, uow: UnitOfWork, confirm: ConfirmCheckoutDeposit, clock: Clock
+    ) -> ReconcileCheckoutDeposits:
+        # Give the webhook a head start before falling back to polling.
+        return ReconcileCheckoutDeposits(uow, confirm, clock, min_age=timedelta(minutes=2))
+
+
+class HumoProvider(Provider):
+    """HUMO auto-pay bindings; registered only when ``settings.humo`` is configured."""
+
+    @provide(scope=Scope.APP)
+    def humo_settings(self, settings: Settings) -> HumoSettings:
+        if settings.humo is None:  # pragma: no cover - guarded by default_providers
+            raise RuntimeError("HUMO auto-pay is not configured")
+        return settings.humo
+
+    @provide(scope=Scope.APP)
+    def target(self, cfg: HumoSettings) -> HumoTransferTarget:
+        return HumoTransferTarget(card_number=cfg.card_number, card_holder=cfg.card_holder)
+
+    @provide(scope=Scope.REQUEST)
+    def create_deposit(
+        self, uow: UnitOfWork, clock: Clock, target: HumoTransferTarget, cfg: HumoSettings
+    ) -> CreateHumoDeposit:
+        return CreateHumoDeposit(
+            uow,
+            clock,
+            target,
+            ttl=timedelta(minutes=cfg.deposit_ttl_minutes),
+            late_payment_grace=timedelta(minutes=cfg.late_payment_grace_minutes),
+        )
+
+    @provide(scope=Scope.REQUEST)
+    def match_payment(self, uow: UnitOfWork, clock: Clock) -> MatchHumoPayment:
+        return MatchHumoPayment(uow, clock)
+
+
+def default_providers(settings: Settings) -> tuple[Provider, ...]:
+    providers: list[Provider] = [InfrastructureProvider(), DatabaseProvider(), BillingProvider()]
+    if settings.checkout is not None:
+        providers.append(CheckoutProvider())
+    if settings.humo is not None:
+        providers.append(HumoProvider())
+    return tuple(providers)
 
 
 def build_container(settings: Settings, *providers: Provider) -> AsyncContainer:
     """Create the application container.
 
     Pass providers explicitly to swap or extend bindings (tests, individual entrypoints);
-    with none given, the default production providers are used.
+    with none given, the production providers for the configured features are used.
     """
     return make_async_container(
         ConfigProvider(),
-        *(providers or default_providers()),
+        *(providers or default_providers(settings)),
         context={Settings: settings},
     )

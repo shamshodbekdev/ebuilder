@@ -2,16 +2,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
+from ebuilder.application.ports.repositories import DuplicateDepositError
 from ebuilder.domain.billing.entities import Deposit, DepositId, DepositStatus, PaymentProvider
 from ebuilder.domain.shared.money import Money
 from ebuilder.domain.users.entities import UserId
 from ebuilder.infrastructure.db.models import DepositModel
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
+
     from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
+
+
+_UNIQUE_CONSTRAINTS = ("uq_deposits_provider_external_id", "uq_deposits_humo_pending_amount")
 
 
 class SqlDepositRepository:
@@ -30,11 +38,57 @@ class SqlDepositRepository:
         )
         return await self._one(stmt, for_update=for_update)
 
+    async def find_pending_by_amount(
+        self, provider: PaymentProvider, amount: Money, *, for_update: bool = False
+    ) -> Deposit | None:
+        stmt = select(DepositModel).where(
+            DepositModel.provider == provider.value,
+            DepositModel.status == DepositStatus.PENDING.value,
+            DepositModel.amount == amount.tiyin,
+        )
+        return await self._one(stmt, for_update=for_update)
+
+    async def list_pending(
+        self, provider: PaymentProvider, *, created_before: datetime, limit: int
+    ) -> Sequence[Deposit]:
+        rows = await self._session.scalars(
+            select(DepositModel)
+            .where(
+                DepositModel.provider == provider.value,
+                DepositModel.status == DepositStatus.PENDING.value,
+                DepositModel.created_at < created_before,
+            )
+            .order_by(DepositModel.created_at)
+            .limit(limit)
+        )
+        return [_to_entity(r) for r in rows]
+
+    async def expire_pending(self, provider: PaymentProvider, *, expired_before: datetime) -> int:
+        result = await self._session.execute(
+            update(DepositModel)
+            .where(
+                DepositModel.provider == provider.value,
+                DepositModel.status == DepositStatus.PENDING.value,
+                DepositModel.expires_at < expired_before,
+            )
+            .values(status=DepositStatus.EXPIRED.value)
+            .returning(DepositModel.id)
+        )
+        return len(result.all())
+
     async def add(self, deposit: Deposit) -> None:
         row = DepositModel(id=deposit.id, created_at=deposit.created_at)
         _apply(deposit, row)
-        self._session.add(row)
-        await self._session.flush()
+        try:
+            # Savepoint: a uniqueness conflict must not abort the caller's whole transaction,
+            # because HUMO allocation retries with a different amount.
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
+        except IntegrityError as exc:
+            if any(name in str(exc.orig) for name in _UNIQUE_CONSTRAINTS):
+                raise DuplicateDepositError(str(exc.orig)) from exc
+            raise
 
     async def save(self, deposit: Deposit) -> None:
         row = await self._session.get(DepositModel, deposit.id)

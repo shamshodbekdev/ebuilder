@@ -148,6 +148,14 @@ class DepositModel(TimestampMixin, Base):
             "expires_at",
             postgresql_where=text("status = 'pending'"),
         ),
+        # HUMO transfers are matched by amount alone, so no two open HUMO deposits may share
+        # an amount. This index is what makes the unique-amount scheme safe under concurrency.
+        Index(
+            "uq_deposits_humo_pending_amount",
+            "amount",
+            unique=True,
+            postgresql_where=text("provider = 'humo' AND status = 'pending'"),
+        ),
     )
 
 

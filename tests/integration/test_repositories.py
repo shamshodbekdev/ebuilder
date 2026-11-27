@@ -8,6 +8,7 @@ import pytest
 from alembic import command
 from sqlalchemy.exc import IntegrityError
 
+from ebuilder.application.ports.repositories import DuplicateDepositError
 from ebuilder.domain.billing.entities import Deposit, DepositStatus, PaymentProvider
 from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.shared.money import Money
@@ -150,7 +151,7 @@ async def test_deposit_round_trip_and_external_id_uniqueness(
     # The same provider transaction can never settle a second deposit (replay protection).
     second.attach_external_id("inv-1")
     async with SqlAlchemyUnitOfWork(session_factory) as uow:
-        with pytest.raises(IntegrityError, match="uq_deposits_provider_external_id"):
+        with pytest.raises(DuplicateDepositError, match="uq_deposits_provider_external_id"):
             await uow.deposits.add(second)
 
 

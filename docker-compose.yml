@@ -108,6 +108,63 @@ services:
         limits:
           memory: 512m
 
+  # Scheduled billing jobs: Checkout.uz reconciliation (every minute) and deposit expiry.
+  worker:
+    <<: *hardening
+    image: ebuilder:${IMAGE_TAG:-latest}
+    command: ["ebuilder-worker"]
+    env_file: .env
+    environment:
+      APP__ENV: production
+      APP__LOG_FORMAT: json
+      DB__HOST: postgres
+      REDIS__URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks: [backend, edge]   # edge: outbound HTTPS to checkout.uz
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+  # HUMO auto-pay listener (Telethon user session). Exactly one replica: a Telegram session must
+  # not be connected twice. Opt-in via profile until HUMO__* settings are configured:
+  #   docker compose --profile humo up -d
+  humo:
+    <<: *hardening
+    image: ebuilder:${IMAGE_TAG:-latest}
+    command: ["ebuilder-humo"]
+    profiles: ["humo"]
+    env_file: .env
+    environment:
+      APP__ENV: production
+      APP__LOG_FORMAT: json
+      DB__HOST: postgres
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend, edge]   # edge: MTProto connection to Telegram
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 256m
+
   nginx:
     <<: *hardening
     build:
