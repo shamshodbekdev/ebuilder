@@ -13,29 +13,44 @@ from fastapi.responses import JSONResponse
 from ebuilder import __version__
 from ebuilder.config import Environment, Settings
 from ebuilder.presentation.api.middleware import RequestContextMiddleware
-from ebuilder.presentation.api.routes import health, payments
+from ebuilder.presentation.api.routes import health, payments, telegram_webhook
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from dishka import AsyncContainer
+
+    from ebuilder.presentation.telegram.tenant_runtime import TenantRuntime
+
+    RuntimeFactory = Callable[[AsyncContainer], Awaitable[TenantRuntime]]
 
 log = structlog.get_logger(__name__)
 
 
-def create_app(container: AsyncContainer, settings: Settings) -> FastAPI:
+def create_app(
+    container: AsyncContainer,
+    settings: Settings,
+    *,
+    tenant_runtime_factory: RuntimeFactory | None = None,
+) -> FastAPI:
     """Build the HTTP application.
 
-    The container is created by the caller (entrypoint or test), so the app never reads global
-    state and tests can inject fakes.
+    The container and runtime factory come from the caller (entrypoint or test), so the app
+    never reads global state and tests can inject fakes.
     """
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("api.startup", env=settings.app.env, version=__version__)
-        yield
-        await container.close()
-        log.info("api.shutdown")
+        runtime = await tenant_runtime_factory(container) if tenant_runtime_factory else None
+        app.state.tenant_runtime = runtime
+        try:
+            yield
+        finally:
+            if runtime is not None:
+                await runtime.close()
+            await container.close()
+            log.info("api.shutdown")
 
     is_prod = settings.app.env is Environment.PRODUCTION
     app = FastAPI(
@@ -50,6 +65,7 @@ def create_app(container: AsyncContainer, settings: Settings) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(Exception, _unhandled_exception)
     app.include_router(health.router)
+    app.include_router(telegram_webhook.router)
     if settings.checkout is not None:
         app.include_router(payments.router)
     setup_dishka(container, app)

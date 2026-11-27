@@ -11,12 +11,16 @@ from collections.abc import AsyncIterator
 from datetime import timedelta
 
 import httpx
+from aiogram.fsm.storage.base import BaseStorage, DefaultKeyBuilder
+from aiogram.fsm.storage.redis import RedisStorage
 from dishka import AsyncContainer, Provider, Scope, from_context, make_async_container, provide
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ebuilder import __version__
 from ebuilder.application.bots.catalog import DEFAULT_CATALOG
 from ebuilder.application.bots.create_bot import CreateBot
+from ebuilder.application.bots.resolve_tenant import ResolveTenantBot
 from ebuilder.application.bots.webhooks import BotWebhooks
 from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
 from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
@@ -72,6 +76,27 @@ class SecurityProvider(Provider):
         return AesGcmTokenCipher(current, retired)
 
 
+class RedisProvider(Provider):
+    @provide(scope=Scope.APP)
+    async def redis(self, settings: Settings) -> AsyncIterator[Redis]:
+        client = Redis.from_url(
+            settings.redis.url.get_secret_value(), socket_timeout=5, health_check_interval=30
+        )
+        yield client
+        await client.aclose()
+
+    @provide(scope=Scope.APP)
+    def fsm_storage(self, redis: Redis) -> BaseStorage:
+        # with_bot_id=True is essential: every tenant bot shares this storage, and without the
+        # bot id in the key one user's conversation state would leak between different bots.
+        return RedisStorage(
+            redis,
+            key_builder=DefaultKeyBuilder(prefix="fsm", with_bot_id=True),
+            state_ttl=86_400,
+            data_ttl=86_400,
+        )
+
+
 class TelegramProvider(Provider):
     @provide(scope=Scope.APP)
     def bot_api(self, settings: Settings, http: httpx.AsyncClient) -> TelegramBotApi:
@@ -89,6 +114,12 @@ class BotsProvider(Provider):
     @provide(scope=Scope.APP)
     def catalog(self) -> Catalog:
         return DEFAULT_CATALOG
+
+    @provide(scope=Scope.REQUEST)
+    def resolve_tenant(
+        self, uow: UnitOfWork, cipher: TokenCipher, clock: Clock
+    ) -> ResolveTenantBot:
+        return ResolveTenantBot(uow, cipher, clock)
 
     @provide(scope=Scope.REQUEST)
     def create_bot(
@@ -216,6 +247,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
     providers: list[Provider] = [
         InfrastructureProvider(),
         SecurityProvider(),
+        RedisProvider(),
         TelegramProvider(),
         DatabaseProvider(),
         BotsProvider(),

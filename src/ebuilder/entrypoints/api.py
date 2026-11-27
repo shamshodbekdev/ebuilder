@@ -10,6 +10,7 @@ from ebuilder.config import LogFormat, Settings
 from ebuilder.di import build_container
 from ebuilder.infrastructure.observability.logging import configure_logging
 from ebuilder.presentation.api.app import create_app
+from ebuilder.presentation.telegram.setup import build_tenant_runtime
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -22,7 +23,9 @@ def build_app() -> FastAPI:
         level=settings.app.log_level,
         json=settings.app.log_format is LogFormat.JSON,
     )
-    return create_app(build_container(settings), settings)
+    return create_app(
+        build_container(settings), settings, tenant_runtime_factory=build_tenant_runtime
+    )
 
 
 def run() -> None:

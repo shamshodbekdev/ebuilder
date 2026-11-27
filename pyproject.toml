@@ -72,7 +72,7 @@ select = [
 ignore = ["PLR0911", "PLR0913", "PLR0917", "PLR2004", "S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "PLR", "ARG"]
+"tests/**" = ["S", "PLR", "ARG", "TC"]  # TC: tests build Dishka providers (runtime hints)
 # Dishka and FastAPI resolve type hints at runtime, so these imports must stay real imports.
 "src/ebuilder/di.py" = ["TC"]
 "src/ebuilder/presentation/api/routes/**" = ["TC"]
