@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
 from alembic import command
-from sqlalchemy.exc import IntegrityError
 
-from ebuilder.application.ports.repositories import DuplicateBotError, DuplicateDepositError
+from ebuilder.application.ports.repositories import (
+    DuplicateBotError,
+    DuplicateDepositError,
+    DuplicateUserError,
+)
+from ebuilder.application.users.register_user import RegisterUser, TelegramProfile
 from ebuilder.domain.billing.entities import Deposit, DepositStatus, PaymentProvider
 from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.shared.money import Money
@@ -68,7 +73,7 @@ async def test_duplicate_telegram_id_is_rejected(
 ) -> None:
     await make_user(telegram_id=5)
     async with uow:
-        with pytest.raises(IntegrityError):
+        with pytest.raises(DuplicateUserError):
             await uow.users.add(User(telegram_id=TelegramUserId(5), first_name="dup"))
 
 
@@ -158,3 +163,14 @@ async def test_deposit_round_trip_and_external_id_uniqueness(
 def test_migrations_downgrade_and_upgrade_cleanly(alembic_cfg: Config, migrated: None) -> None:
     command.downgrade(alembic_cfg, "base")
     command.upgrade(alembic_cfg, "head")
+
+
+async def test_concurrent_first_contact_creates_one_user(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """A double-tapped /start: both requests must end with the same single user."""
+    profile = TelegramProfile(telegram_id=31337, first_name="A", username=None, language_code="uz")
+    users = await asyncio.gather(
+        *(RegisterUser(SqlAlchemyUnitOfWork(session_factory))(profile) for _ in range(8))
+    )
+    assert len({u.id for u in users}) == 1

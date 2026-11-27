@@ -11,18 +11,21 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from ebuilder import __version__
+from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.config import Environment, Settings
 from ebuilder.presentation.api.middleware import RequestContextMiddleware
-from ebuilder.presentation.api.routes import health, payments, telegram_webhook
+from ebuilder.presentation.api.routes import health, payments, platform_webhook, telegram_webhook
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from dishka import AsyncContainer
 
+    from ebuilder.presentation.telegram.platform.runtime import PlatformBot
     from ebuilder.presentation.telegram.tenant_runtime import TenantRuntime
 
     RuntimeFactory = Callable[[AsyncContainer], Awaitable[TenantRuntime]]
+    PlatformFactory = Callable[[AsyncContainer], Awaitable[PlatformBot]]
 
 log = structlog.get_logger(__name__)
 
@@ -32,6 +35,7 @@ def create_app(
     settings: Settings,
     *,
     tenant_runtime_factory: RuntimeFactory | None = None,
+    platform_bot_factory: PlatformFactory | None = None,
 ) -> FastAPI:
     """Build the HTTP application.
 
@@ -43,10 +47,18 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("api.startup", env=settings.app.env, version=__version__)
         runtime = await tenant_runtime_factory(container) if tenant_runtime_factory else None
+        platform = await platform_bot_factory(container) if platform_bot_factory else None
         app.state.tenant_runtime = runtime
+        app.state.platform_bot = platform
+        if platform is not None and settings.app.env is Environment.PRODUCTION:
+            await platform.register_webhook(
+                await container.get(TelegramBotApi), str(settings.app.public_url)
+            )
         try:
             yield
         finally:
+            if platform is not None:
+                await platform.close()
             if runtime is not None:
                 await runtime.close()
             await container.close()
@@ -65,6 +77,7 @@ def create_app(
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(Exception, _unhandled_exception)
     app.include_router(health.router)
+    app.include_router(platform_webhook.router)  # before the tenant catch-all route
     app.include_router(telegram_webhook.router)
     if settings.checkout is not None:
         app.include_router(payments.router)

@@ -24,7 +24,10 @@ class UserRepository(Protocol):
     async def get_by_telegram_id(self, telegram_id: TelegramUserId) -> User | None: ...
 
     async def add(self, user: User) -> User:
-        """Insert a new user (and its zero balance); returns it with ``id`` populated."""
+        """Insert a new user (and its zero balance); returns it with ``id`` populated.
+
+        Raises ``DuplicateUserError`` if the Telegram id is already registered.
+        """
         ...
 
     async def save(self, user: User) -> None: ...
@@ -94,3 +97,7 @@ class DuplicateDepositError(Exception):
 
 class DuplicateBotError(Exception):
     """Raised by ``BotRepository.add`` on a uniqueness conflict."""
+
+
+class DuplicateUserError(Exception):
+    """Raised by ``UserRepository.add`` when the Telegram id already exists."""

@@ -36,6 +36,8 @@ from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
+from ebuilder.application.users.account import GetAccountSummary, ListMyBots, SetLanguage
+from ebuilder.application.users.register_user import RegisterUser
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
 from ebuilder.domain.bots.catalog import Catalog
 from ebuilder.infrastructure.clock import SystemClock
@@ -108,6 +110,24 @@ class TelegramProvider(Provider):
             str(settings.app.public_url),
             settings.telegram.tenant_webhook_key.get_secret_value().encode(),
         )
+
+
+class UsersProvider(Provider):
+    @provide(scope=Scope.REQUEST)
+    def register(self, uow: UnitOfWork) -> RegisterUser:
+        return RegisterUser(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def summary(self, uow: UnitOfWork) -> GetAccountSummary:
+        return GetAccountSummary(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def list_bots(self, uow: UnitOfWork) -> ListMyBots:
+        return ListMyBots(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def set_language(self, uow: UnitOfWork) -> SetLanguage:
+        return SetLanguage(uow)
 
 
 class BotsProvider(Provider):
@@ -250,6 +270,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
         RedisProvider(),
         TelegramProvider(),
         DatabaseProvider(),
+        UsersProvider(),
         BotsProvider(),
         BillingProvider(),
     ]

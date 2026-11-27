@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from ebuilder.application.ports.repositories import DuplicateUserError
 from ebuilder.domain.users.entities import TelegramUserId, User, UserId
 from ebuilder.infrastructure.db.models import BalanceModel, UserModel
 
@@ -34,11 +36,18 @@ class SqlUserRepository:
             is_banned=user.is_banned,
             referrer_id=user.referrer_id,
         )
-        self._session.add(row)
-        await self._session.flush()
-        # Every user has exactly one balance row, so the ledger can always UPDATE it.
-        self._session.add(BalanceModel(user_id=row.id, amount=0))
-        await self._session.flush()
+        try:
+            # Savepoint: two concurrent /start commands race here; the loser can re-read.
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
+                # Every user has exactly one balance row, so the ledger can always UPDATE it.
+                self._session.add(BalanceModel(user_id=row.id, amount=0))
+                await self._session.flush()
+        except IntegrityError as exc:
+            if "uq_users_telegram_id" in str(exc.orig):
+                raise DuplicateUserError(str(exc.orig)) from exc
+            raise
         await self._session.refresh(row, ["created_at"])
         user.id = UserId(row.id)
         user.created_at = row.created_at

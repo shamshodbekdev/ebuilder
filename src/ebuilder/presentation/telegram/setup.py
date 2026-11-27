@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from aiogram import Dispatcher
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.enums import ParseMode
 from aiogram.fsm.storage.base import BaseStorage
 from dishka.integrations.aiogram import inject, inject_router, setup_dishka
 
+from ebuilder.config import Settings
+from ebuilder.presentation.telegram.platform.router import build_platform_router
+from ebuilder.presentation.telegram.platform.runtime import PlatformBot
 from ebuilder.presentation.telegram.templates import TEMPLATE_ROUTERS
 from ebuilder.presentation.telegram.tenant_runtime import TenantRuntime
 
@@ -51,3 +56,23 @@ async def build_tenant_runtime(
     storage = await container.get(BaseStorage)
     dispatchers = build_tenant_dispatchers(container, storage, routers or TEMPLATE_ROUTERS)
     return TenantRuntime(dispatchers, AiohttpSession())
+
+
+async def build_platform_bot(container: AsyncContainer) -> PlatformBot:
+    settings = await container.get(Settings)
+    storage = await container.get(BaseStorage)
+    token = settings.telegram.platform_bot_token.get_secret_value()
+    bot = Bot(
+        token,
+        session=AiohttpSession(),
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    dispatcher = Dispatcher(storage=storage, name="platform")
+    dispatcher.include_router(build_platform_router())
+    attach_container(dispatcher, container)
+    return PlatformBot(
+        dispatcher,
+        bot,
+        secret=settings.telegram.platform_webhook_secret.get_secret_value(),
+        token=token,
+    )

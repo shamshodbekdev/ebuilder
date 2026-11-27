@@ -19,7 +19,11 @@ from ebuilder.application.ports.payments import (
     ProviderPayment,
     ProviderPaymentStatus,
 )
-from ebuilder.application.ports.repositories import DuplicateBotError, DuplicateDepositError
+from ebuilder.application.ports.repositories import (
+    DuplicateBotError,
+    DuplicateDepositError,
+    DuplicateUserError,
+)
 from ebuilder.application.ports.telegram import (
     BotIdentity,
     InvalidBotTokenError,
@@ -97,6 +101,8 @@ class _Users:
         )
 
     async def add(self, user: User) -> User:
+        if any(u.telegram_id == user.telegram_id for u in self._s.users.values()):
+            raise DuplicateUserError("conflict")
         user.id = UserId(len(self._s.users) + 1)
         self._s.users[user.id] = copy.deepcopy(user)
         self._s.balances[user.id] = 0
