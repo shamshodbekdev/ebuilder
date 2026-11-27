@@ -53,3 +53,17 @@ def test_stdlib_records_are_rendered_as_json(capsys: pytest.CaptureFixture[str])
     assert lines[0]["logger"] == "thirdparty"
     assert lines[1] == lines[1] | {"event": "deposit.credited", "amount": 100, "secret": REDACTED}
     assert "timestamp" in lines[1]
+
+
+def test_uvicorn_access_log_is_suppressed(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", json=True)
+    try:
+        logging.getLogger("uvicorn.access").info("GET /webhook/secret-id 200")
+        logging.getLogger("uvicorn.error").info("Started server process")
+        out = capsys.readouterr().out
+    finally:
+        structlog.reset_defaults()
+        logging.getLogger().handlers.clear()
+
+    assert "secret-id" not in out
+    assert "Started server process" in out

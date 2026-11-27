@@ -79,6 +79,11 @@ def configure_logging(*, level: str = "INFO", json: bool = True) -> None:
     root.handlers[:] = [handler]
     root.setLevel(level.upper())
     # Uvicorn installs its own handlers; let records propagate to ours instead.
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    for name in ("uvicorn", "uvicorn.error"):
         logging.getLogger(name).handlers.clear()
         logging.getLogger(name).propagate = True
+    # RequestContextMiddleware is the access log (with request ids and route templates);
+    # uvicorn's own access log would duplicate every request and log raw webhook paths.
+    access = logging.getLogger("uvicorn.access")
+    access.handlers.clear()
+    access.propagate = False
