@@ -1,0 +1,75 @@
+# Rendered by the nginx image's envsubst step. Only variables that are set in the
+# container environment (DOMAIN) are substituted; nginx's own $variables are left intact.
+
+upstream ebuilder_api {
+    server api:8000;
+    keepalive 32;
+}
+
+# --- Port 80: ACME challenges + redirect everything else to HTTPS ---------------
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name ${DOMAIN};
+
+    # Container healthcheck only.
+    location = /nginx-health {
+        allow 127.0.0.1;
+        deny  all;
+        access_log off;
+        default_type text/plain;
+        return 200 "ok";
+    }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# --- Reject TLS for unknown hostnames (no certificate is presented) -------------
+server {
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;
+}
+
+# --- Main HTTPS server -----------------------------------------------------------
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/nginx/certs/current/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/current/privkey.pem;
+    include /etc/nginx/snippets/tls.conf;
+    include /etc/nginx/snippets/security-headers.conf;
+
+    limit_conn perip 50;
+
+    # Telegram webhooks for the platform bot and all tenant bots.
+    location /webhook/ {
+        include /etc/nginx/snippets/telegram-ips.conf;
+        limit_req zone=webhook burst=400 nodelay;
+        limit_except POST { deny all; }
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://ebuilder_api;
+    }
+
+    location = /health/live {
+        limit_req zone=general burst=20 nodelay;
+        access_log off;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass http://ebuilder_api;
+    }
+
+    # Everything not explicitly routed is closed by default.
+    location / {
+        return 404;
+    }
+}

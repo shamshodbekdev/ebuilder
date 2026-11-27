@@ -1,0 +1,20 @@
+# Build context allow-list approach: exclude everything not needed to build the image.
+references/
+.git/
+.github/
+.venv/
+venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+tests/
+deploy/
+.env
+.env.*
+*.session
+*.md
+!README.md

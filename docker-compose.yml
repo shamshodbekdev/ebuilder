@@ -1,0 +1,132 @@
+# eBuilder production stack.
+#
+#   docker compose up -d --build
+#
+# Network layout:
+#   backend (internal, no egress): postgres, redis, api
+#   edge    (egress allowed)     : nginx, api, certbot
+# PostgreSQL and Redis are never published on host ports.
+
+name: ebuilder
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB__USER:-ebuilder}
+      POSTGRES_PASSWORD: ${DB__PASSWORD:?DB__PASSWORD is required}
+      POSTGRES_DB: ${DB__NAME:-ebuilder}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    <<: *hardening
+    image: redis:7-alpine
+    # noeviction: Redis also holds the job queue, so keys must never be silently evicted.
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy noeviction
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}   # lets the healthcheck authenticate without argv secrets
+    volumes:
+      - redisdata:/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *hardening
+    build:
+      context: .
+      target: runtime
+    image: ebuilder:${IMAGE_TAG:-latest}
+    command: ["ebuilder-api"]
+    env_file: .env
+    environment:
+      APP__ENV: production
+      APP__LOG_FORMAT: json
+      DB__HOST: postgres
+      REDIS__URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [backend, edge]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  nginx:
+    <<: *hardening
+    build:
+      context: deploy/nginx
+    image: ebuilder-nginx:${IMAGE_TAG:-latest}
+    environment:
+      DOMAIN: ${DOMAIN:-ebuilder.uz}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - letsencrypt:/etc/letsencrypt:ro
+      - certbot-www:/var/www/certbot:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [edge]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  certbot:
+    <<: *hardening
+    image: certbot/certbot:v3.0.1
+    # Renewal loop only. The first certificate is issued explicitly with
+    # deploy/scripts/issue-cert.sh, because it requires DNS to point at this host.
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $$!; done"]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot-www:/var/www/certbot
+    networks: [edge]
+
+networks:
+  backend:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata:
+  redisdata:
+  letsencrypt:
+  certbot-www:

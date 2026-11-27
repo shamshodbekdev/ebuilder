@@ -211,6 +211,10 @@ erDiagram
 .
 ├── src/ebuilder/          # application package (see CLAUDE.md §1)
 ├── tests/                 # unit tests (fast, in-memory fakes)
+├── deploy/nginx/          # edge proxy image: TLS, rate limits, Telegram allow-list
+├── deploy/scripts/        # operational scripts (certificate issuance)
+├── Dockerfile             # multi-stage image shared by all Python services
+├── docker-compose.yml     # production stack
 ├── .github/workflows/     # CI: lint, type-check, tests
 ├── ANALYSIS.md            # competitor analysis that drives the design
 └── CLAUDE.md              # binding engineering guidelines
@@ -226,6 +230,28 @@ make check                    # ruff + mypy + pytest
 make run                      # uvicorn on :8000
 ```
 
+## Deployment (Docker)
+
+```bash
+cp .env.example .env              # set DB__PASSWORD, REDIS_PASSWORD, tokens, keys
+docker compose up -d --build      # postgres, redis, api, nginx, certbot
+deploy/scripts/issue-cert.sh admin@example.com   # first Let's Encrypt certificate
+```
+
+| Service | Role | Exposure |
+|---|---|---|
+| `nginx` | TLS termination, HTTP→HTTPS redirect, rate limiting, Telegram IP allow-list on `/webhook/` | `:80`, `:443` |
+| `api` | FastAPI + Aiogram webhooks (non-root, read-only FS, all capabilities dropped) | internal only |
+| `postgres` | PostgreSQL 16 (SCRAM auth) | internal network, no egress |
+| `redis` | FSM, cache and job queue (password, AOF, `noeviction`) | internal network, no egress |
+| `certbot` | Renews certificates every 12h; nginx reloads them automatically | outbound only |
+
+On first boot nginx serves a temporary self-signed certificate, so it can answer ACME
+challenges before a real one exists. `issue-cert.sh` refuses to run unless the domain's
+A record resolves to this host. Only explicitly routed paths are proxied (`/webhook/`,
+`/health/live`); everything else returns `404`, and TLS handshakes for unknown hostnames are
+rejected.
+
 ## Configuration
 
 All settings are environment variables, documented in [`.env.example`](.env.example) and parsed by
@@ -236,7 +262,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | Module | State |
 |---|---|
 | Project skeleton, config, logging, DI, health endpoint | ✅ |
-| Docker / Nginx deployment | ⏳ next |
+| Docker / Nginx deployment | ✅ |
 | Domain + database models, ledger | ⏳ |
 | Checkout.uz integration | ⏳ |
 | HUMO Auto Pay listener | ⏳ |
