@@ -1,0 +1,93 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ebuilder"
+version = "0.1.0"
+description = "Multi-tenant Telegram bot constructor platform"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "Shamshodbek", email = "shamshodbekdev@gmail.com" }]
+license = { text = "Proprietary" }
+dependencies = [
+    "aiogram>=3.13,<4",
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<2.1",
+    "asyncpg>=0.30",
+    "alembic>=1.14",
+    "redis>=5.2,<7",
+    "structlog>=24.4",
+    "dishka>=1.4,<2",
+    "cryptography>=43",
+    "httpx>=0.27,<1",
+    "arq>=0.26",
+    "orjson>=3.10",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "respx>=0.21",
+    "aiosqlite>=0.20",
+    "fakeredis>=2.26",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+]
+
+[project.scripts]
+ebuilder-api = "ebuilder.entrypoints.api:run"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ebuilder"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RET", "PTH",
+    "S", "ASYNC", "DTZ", "T20", "PL", "RUF", "TID", "TCH", "ERA",
+]
+ignore = ["PLR0913", "PLR2004", "S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PLR", "ARG"]
+"migrations/**" = ["ERA", "N999"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ebuilder"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+packages = ["ebuilder"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["arq.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["integration: requires PostgreSQL/Redis (docker compose)"]
+
+[tool.coverage.run]
+source = ["ebuilder"]
+branch = true
