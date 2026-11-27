@@ -28,6 +28,7 @@ def settings() -> Settings:
         telegram=TelegramSettings(
             platform_bot_token=SecretStr("123456:TEST"),
             platform_webhook_secret=SecretStr("s" * 32),
+            tenant_webhook_key=SecretStr("w" * 32),
         ),
         security=SecuritySettings(token_encryption_key=SecretStr(TEST_ENCRYPTION_KEY)),
     )

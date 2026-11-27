@@ -15,6 +15,7 @@ from dishka import AsyncContainer, Provider, Scope, from_context, make_async_con
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ebuilder import __version__
+from ebuilder.application.bots.webhooks import BotWebhooks
 from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
 from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
 from ebuilder.application.payments.create_humo_deposit import CreateHumoDeposit, HumoTransferTarget
@@ -27,6 +28,7 @@ from ebuilder.application.payments.webhook_urls import CheckoutWebhookUrls, Webh
 from ebuilder.application.ports.clock import Clock
 from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.payments import CheckoutGateway
+from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
 from ebuilder.infrastructure.clock import SystemClock
@@ -34,6 +36,7 @@ from ebuilder.infrastructure.db.engine import create_engine, create_session_fact
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from ebuilder.infrastructure.payments.checkout_uz import CheckoutUzClient
 from ebuilder.infrastructure.security.token_cipher import AesGcmTokenCipher
+from ebuilder.infrastructure.telegram.bot_api import TelegramHttpBotApi
 
 # How long a pending deposit stays matchable after its expiry when HUMO is not configured.
 DEFAULT_DEPOSIT_GRACE = timedelta(minutes=30)
@@ -64,6 +67,19 @@ class SecurityProvider(Provider):
     def token_cipher(self, settings: Settings) -> TokenCipher:
         current, retired = settings.security.encryption_keys()
         return AesGcmTokenCipher(current, retired)
+
+
+class TelegramProvider(Provider):
+    @provide(scope=Scope.APP)
+    def bot_api(self, settings: Settings, http: httpx.AsyncClient) -> TelegramBotApi:
+        return TelegramHttpBotApi(http, base_url=str(settings.telegram.api_base_url))
+
+    @provide(scope=Scope.APP)
+    def bot_webhooks(self, settings: Settings) -> BotWebhooks:
+        return BotWebhooks(
+            str(settings.app.public_url),
+            settings.telegram.tenant_webhook_key.get_secret_value().encode(),
+        )
 
 
 class DatabaseProvider(Provider):
@@ -179,6 +195,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
     providers: list[Provider] = [
         InfrastructureProvider(),
         SecurityProvider(),
+        TelegramProvider(),
         DatabaseProvider(),
         BillingProvider(),
     ]

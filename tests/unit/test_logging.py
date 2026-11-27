@@ -67,3 +67,17 @@ def test_uvicorn_access_log_is_suppressed(capsys: pytest.CaptureFixture[str]) ->
 
     assert "secret-id" not in out
     assert "Started server process" in out
+
+
+def test_httpx_request_logs_are_suppressed(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", json=True)
+    try:
+        logging.getLogger("httpx").info("HTTP Request: POST https://api.telegram.org/bot1:x/getMe")
+        logging.getLogger("httpx").warning("pool exhausted")
+        out = capsys.readouterr().out
+    finally:
+        structlog.reset_defaults()
+        logging.getLogger().handlers.clear()
+
+    assert "api.telegram.org" not in out
+    assert "pool exhausted" in out

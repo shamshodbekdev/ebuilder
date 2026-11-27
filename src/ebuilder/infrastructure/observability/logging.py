@@ -87,3 +87,6 @@ def configure_logging(*, level: str = "INFO", json: bool = True) -> None:
     access = logging.getLogger("uvicorn.access")
     access.handlers.clear()
     access.propagate = False
+    # httpx logs every request URL at INFO; Bot API URLs contain the bot token. The redaction
+    # processor would mask it, but such lines should not be emitted in the first place.
+    logging.getLogger("httpx").setLevel(logging.WARNING)

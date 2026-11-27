@@ -20,6 +20,7 @@ def test_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DB__HOST", "postgres")
     monkeypatch.setenv("TELEGRAM__PLATFORM_BOT_TOKEN", "1:abc")
     monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
+    monkeypatch.setenv("TELEGRAM__TENANT_WEBHOOK_KEY", "y" * 32)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
@@ -48,7 +49,9 @@ def test_secrets_are_hidden_in_repr(settings: Settings) -> None:
 def test_short_webhook_secret_is_rejected() -> None:
     with pytest.raises(ValidationError):
         TelegramSettings(
-            platform_bot_token=SecretStr("1:a"), platform_webhook_secret=SecretStr("short")
+            platform_bot_token=SecretStr("1:a"),
+            platform_webhook_secret=SecretStr("short"),
+            tenant_webhook_key=SecretStr("y" * 32),
         )
 
 
@@ -57,6 +60,7 @@ def test_humo_session_is_optional_until_login(monkeypatch: pytest.MonkeyPatch) -
         "DB__PASSWORD": "pw",
         "TELEGRAM__PLATFORM_BOT_TOKEN": "1:abc",
         "TELEGRAM__PLATFORM_WEBHOOK_SECRET": "x" * 32,
+        "TELEGRAM__TENANT_WEBHOOK_KEY": "y" * 32,
         "SECURITY__TOKEN_ENCRYPTION_KEY": TEST_ENCRYPTION_KEY,
         "HUMO__API_ID": "123",
         "HUMO__API_HASH": "hash",
@@ -97,6 +101,7 @@ def test_retired_keys_parse_from_comma_separated_env(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("DB__PASSWORD", "pw")
     monkeypatch.setenv("TELEGRAM__PLATFORM_BOT_TOKEN", "1:abc")
     monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
+    monkeypatch.setenv("TELEGRAM__TENANT_WEBHOOK_KEY", "y" * 32)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_RETIRED_KEYS", f"{old1}, {old2}")
     current, retired = Settings(_env_file=None).security.encryption_keys()  # type: ignore[call-arg]

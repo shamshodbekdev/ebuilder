@@ -66,6 +66,10 @@ class TelegramSettings(BaseModel):
     platform_bot_token: SecretStr
     # Sent by Telegram in X-Telegram-Bot-Api-Secret-Token for the platform bot webhook.
     platform_webhook_secret: SecretStr = Field(min_length=32)
+    # Master key from which every tenant bot's webhook secret_token is derived (HMAC).
+    tenant_webhook_key: SecretStr = Field(min_length=32)
+    # Override to use a self-hosted Bot API server.
+    api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
 
 
 def _decode_key(encoded: str) -> bytes:
