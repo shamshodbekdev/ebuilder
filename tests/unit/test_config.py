@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import base64
+
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from ebuilder.config import DatabaseSettings, HumoSettings, Settings, TelegramSettings
+from ebuilder.config import (
+    DatabaseSettings,
+    HumoSettings,
+    SecuritySettings,
+    Settings,
+    TelegramSettings,
+)
+from tests.conftest import TEST_ENCRYPTION_KEY
 
 
 def test_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -11,7 +20,7 @@ def test_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DB__HOST", "postgres")
     monkeypatch.setenv("TELEGRAM__PLATFORM_BOT_TOKEN", "1:abc")
     monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
-    monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", "k")
+    monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
@@ -48,7 +57,7 @@ def test_humo_session_is_optional_until_login(monkeypatch: pytest.MonkeyPatch) -
         "DB__PASSWORD": "pw",
         "TELEGRAM__PLATFORM_BOT_TOKEN": "1:abc",
         "TELEGRAM__PLATFORM_WEBHOOK_SECRET": "x" * 32,
-        "SECURITY__TOKEN_ENCRYPTION_KEY": "k",
+        "SECURITY__TOKEN_ENCRYPTION_KEY": TEST_ENCRYPTION_KEY,
         "HUMO__API_ID": "123",
         "HUMO__API_HASH": "hash",
         "HUMO__CARD_NUMBER": "9860123412341234",
@@ -74,3 +83,22 @@ def test_empty_humo_session_counts_as_missing() -> None:
         card_holder="T",
     )
     assert cfg.session_string is None
+
+
+@pytest.mark.parametrize("bad", ["k", "not base64!!", base64.urlsafe_b64encode(b"x" * 16).decode()])
+def test_encryption_key_must_be_32_bytes_base64(bad: str) -> None:
+    with pytest.raises(ValidationError):
+        SecuritySettings(token_encryption_key=SecretStr(bad))
+
+
+def test_retired_keys_parse_from_comma_separated_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    old1 = base64.urlsafe_b64encode(b"1" * 32).decode()
+    old2 = base64.urlsafe_b64encode(b"2" * 32).decode()
+    monkeypatch.setenv("DB__PASSWORD", "pw")
+    monkeypatch.setenv("TELEGRAM__PLATFORM_BOT_TOKEN", "1:abc")
+    monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
+    monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
+    monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_RETIRED_KEYS", f"{old1}, {old2}")
+    current, retired = Settings(_env_file=None).security.encryption_keys()  # type: ignore[call-arg]
+    assert current == b"t" * 32
+    assert retired == [b"1" * 32, b"2" * 32]

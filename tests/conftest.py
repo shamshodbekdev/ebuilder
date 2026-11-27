@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+
 import pytest
 from pydantic import SecretStr
 
@@ -11,6 +13,9 @@ from ebuilder.config import (
     Settings,
     TelegramSettings,
 )
+
+# 32 zero-ish bytes, urlsafe base64; never used outside tests.
+TEST_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"t" * 32).decode()
 
 
 @pytest.fixture
@@ -24,5 +29,5 @@ def settings() -> Settings:
             platform_bot_token=SecretStr("123456:TEST"),
             platform_webhook_secret=SecretStr("s" * 32),
         ),
-        security=SecuritySettings(token_encryption_key=SecretStr("k" * 44)),
+        security=SecuritySettings(token_encryption_key=SecretStr(TEST_ENCRYPTION_KEY)),
     )

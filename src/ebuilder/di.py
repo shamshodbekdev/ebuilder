@@ -25,6 +25,7 @@ from ebuilder.application.payments.maintenance import (
 from ebuilder.application.payments.match_humo_payment import MatchHumoPayment
 from ebuilder.application.payments.webhook_urls import CheckoutWebhookUrls, WebhookTokenSigner
 from ebuilder.application.ports.clock import Clock
+from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.uow import UnitOfWork
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
@@ -32,6 +33,7 @@ from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from ebuilder.infrastructure.payments.checkout_uz import CheckoutUzClient
+from ebuilder.infrastructure.security.token_cipher import AesGcmTokenCipher
 
 # How long a pending deposit stays matchable after its expiry when HUMO is not configured.
 DEFAULT_DEPOSIT_GRACE = timedelta(minutes=30)
@@ -55,6 +57,13 @@ class InfrastructureProvider(Provider):
             follow_redirects=False,
         ) as client:
             yield client
+
+
+class SecurityProvider(Provider):
+    @provide(scope=Scope.APP)
+    def token_cipher(self, settings: Settings) -> TokenCipher:
+        current, retired = settings.security.encryption_keys()
+        return AesGcmTokenCipher(current, retired)
 
 
 class DatabaseProvider(Provider):
@@ -167,7 +176,12 @@ class HumoProvider(Provider):
 
 
 def default_providers(settings: Settings) -> tuple[Provider, ...]:
-    providers: list[Provider] = [InfrastructureProvider(), DatabaseProvider(), BillingProvider()]
+    providers: list[Provider] = [
+        InfrastructureProvider(),
+        SecurityProvider(),
+        DatabaseProvider(),
+        BillingProvider(),
+    ]
     if settings.checkout is not None:
         providers.append(CheckoutProvider())
     if settings.humo is not None:

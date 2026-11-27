@@ -51,7 +51,8 @@ src/ebuilder/
 - **SQL**: SQLAlchemy Core/ORM expressions only. String-formatted SQL (`f"…{x}…"`, `%`, `.format`)
   near `text()` is a review blocker.
 - **Tenant bot tokens** are encrypted at rest (AES-GCM via `TokenCipher` port). Plaintext tokens never
-  appear in logs, URLs, exceptions, or DB. Log a token only as `token_fingerprint` (first 8 hex of SHA-256).
+  appear in logs, URLs, exceptions, or DB. Log a token only as `token_fingerprint` (keyed
+  HMAC-SHA256, 16 hex; see `infrastructure/security/token_cipher.py`).
 - **Webhooks** (Telegram): path is `/webhook/{webhook_id}` where `webhook_id` is a random opaque id
   (never the token). Every request must carry `X-Telegram-Bot-Api-Secret-Token`, compared with
   `hmac.compare_digest`. Mismatch → `401` and a warning log.

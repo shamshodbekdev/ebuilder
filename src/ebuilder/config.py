@@ -7,11 +7,14 @@ tests independent of the host environment.
 
 from __future__ import annotations
 
+import base64
+import binascii
 from enum import StrEnum
 from functools import cached_property
+from typing import Annotated
 
 from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 
@@ -65,9 +68,51 @@ class TelegramSettings(BaseModel):
     platform_webhook_secret: SecretStr = Field(min_length=32)
 
 
+def _decode_key(encoded: str) -> bytes:
+    try:
+        raw = base64.urlsafe_b64decode(encoded.encode() + b"=" * (-len(encoded) % 4))
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("encryption key must be urlsafe base64") from exc
+    if len(raw) != ENCRYPTION_KEY_BYTES:
+        raise ValueError(f"encryption key must decode to {ENCRYPTION_KEY_BYTES} bytes")
+    return raw
+
+
+ENCRYPTION_KEY_BYTES = 32
+
+
 class SecuritySettings(BaseModel):
-    # 32-byte AES-GCM key, urlsafe-base64 encoded; used to encrypt tenant bot tokens at rest.
+    # 32-byte AES-256-GCM key, urlsafe-base64; encrypts tenant bot tokens at rest.
     token_encryption_key: SecretStr
+    # Previous keys, still accepted for decryption during a key rotation (comma-separated).
+    token_encryption_retired_keys: Annotated[list[SecretStr], NoDecode] = []
+
+    @field_validator("token_encryption_key")
+    @classmethod
+    def _validate_key(cls, value: SecretStr) -> SecretStr:
+        _decode_key(value.get_secret_value())
+        return value
+
+    @field_validator("token_encryption_retired_keys", mode="before")
+    @classmethod
+    def _split_retired(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("token_encryption_retired_keys")
+    @classmethod
+    def _validate_retired(cls, value: list[SecretStr]) -> list[SecretStr]:
+        for key in value:
+            _decode_key(key.get_secret_value())
+        return value
+
+    def encryption_keys(self) -> tuple[bytes, list[bytes]]:
+        """(current key, retired keys) as raw bytes."""
+        return (
+            _decode_key(self.token_encryption_key.get_secret_value()),
+            [_decode_key(k.get_secret_value()) for k in self.token_encryption_retired_keys],
+        )
 
 
 class CheckoutSettings(BaseModel):
