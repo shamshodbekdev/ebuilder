@@ -36,6 +36,12 @@ from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
+from ebuilder.application.tenants.members import JoinBot
+from ebuilder.application.tenants.referral import (
+    GetAudienceStats,
+    GetInvitedCount,
+    GetLeaderboard,
+)
 from ebuilder.application.users.account import GetAccountSummary, ListMyBots, SetLanguage
 from ebuilder.application.users.register_user import RegisterUser
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
@@ -128,6 +134,26 @@ class UsersProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def set_language(self, uow: UnitOfWork) -> SetLanguage:
         return SetLanguage(uow)
+
+
+class TenantsProvider(Provider):
+    """Use cases behind tenant bot templates."""
+
+    @provide(scope=Scope.REQUEST)
+    def join(self, uow: UnitOfWork, clock: Clock) -> JoinBot:
+        return JoinBot(uow, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def invited(self, uow: UnitOfWork) -> GetInvitedCount:
+        return GetInvitedCount(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def leaderboard(self, uow: UnitOfWork) -> GetLeaderboard:
+        return GetLeaderboard(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def audience(self, uow: UnitOfWork, clock: Clock) -> GetAudienceStats:
+        return GetAudienceStats(uow, clock)
 
 
 class BotsProvider(Provider):
@@ -272,6 +298,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
         DatabaseProvider(),
         UsersProvider(),
         BotsProvider(),
+        TenantsProvider(),
         BillingProvider(),
     ]
     if settings.checkout is not None:

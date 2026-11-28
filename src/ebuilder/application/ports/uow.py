@@ -11,6 +11,7 @@ if TYPE_CHECKING:
         DepositRepository,
         UserRepository,
     )
+    from ebuilder.application.ports.tenants import TenantMemberRepository
 
 
 class UnitOfWork(Protocol):
@@ -32,6 +33,9 @@ class UnitOfWork(Protocol):
 
     @property
     def ledger(self) -> Ledger: ...
+
+    @property
+    def members(self) -> TenantMemberRepository: ...
 
     async def __aenter__(self) -> Self: ...
 

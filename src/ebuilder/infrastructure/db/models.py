@@ -191,3 +191,35 @@ class TransactionModel(Base):
             postgresql_where=text("deposit_id IS NOT NULL"),
         ),
     )
+
+
+class TenantMemberModel(Base):
+    """End users of tenant bots. Deleted together with their bot's row (never in practice:
+    bots are soft-deleted), so referral history survives a bot being suspended."""
+
+    __tablename__ = "tenant_members"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    bot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"))
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger)
+    first_name: Mapped[str] = mapped_column(String(128))
+    username: Mapped[str | None] = mapped_column(String(64))
+    language: Mapped[str] = mapped_column(String(8), server_default="uz")
+    referrer_telegram_id: Mapped[int | None] = mapped_column(BigInteger)
+    joined_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("bot_id", "telegram_user_id", name="uq_tenant_members_bot_user"),
+        CheckConstraint(
+            "referrer_telegram_id IS NULL OR referrer_telegram_id <> telegram_user_id",
+            name="no_self_referral",
+        ),
+        # Referral counts and the leaderboard group by referrer within a bot.
+        Index(
+            "ix_tenant_members_bot_referrer",
+            "bot_id",
+            "referrer_telegram_id",
+            postgresql_where=text("referrer_telegram_id IS NOT NULL"),
+        ),
+        Index("ix_tenant_members_bot_joined", "bot_id", "joined_at"),
+    )

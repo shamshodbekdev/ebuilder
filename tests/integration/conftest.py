@@ -63,7 +63,10 @@ async def engine(migrated: None) -> AsyncIterator[AsyncEngine]:
     async with engine.begin() as conn:
         # TRUNCATE is not a row-level UPDATE/DELETE, so the append-only trigger allows it.
         await conn.execute(
-            text("TRUNCATE transactions, deposits, bots, balances, users RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE tenant_members, transactions, deposits, bots, balances, users "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     yield engine
     await engine.dispose()

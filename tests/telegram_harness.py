@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
 from aiogram.types import Chat, Message, Update
 
@@ -28,6 +29,8 @@ class RecordingSession(BaseSession):
         super().__init__()
         self.requests: list[TelegramMethod[Any]] = []
         self._ids = count(10_000)
+        # Chats that "blocked the bot": calls targeting them raise like Telegram's 403.
+        self.blocked_chats: set[int] = set()
 
     async def make_request(
         self,
@@ -36,6 +39,8 @@ class RecordingSession(BaseSession):
         timeout: int | None = None,  # noqa: ASYNC109  # signature fixed by aiogram
     ) -> TelegramType:
         self.requests.append(method)
+        if int(getattr(method, "chat_id", 0) or 0) in self.blocked_chats:
+            raise TelegramForbiddenError(method=method, message="bot was blocked by the user")
         if method.__returning__ is Message:
             chat_id = int(getattr(method, "chat_id", 0) or 0)
             return Message(  # type: ignore[return-value]
@@ -77,12 +82,15 @@ class Conversation:
         user_id: int = 4242,
         first_name: str = "Ali",
         language_code: str | None = "uz",
+        context: dict[str, Any] | None = None,
     ) -> None:
         self.dispatcher = dispatcher
         self.bot = bot
         self.user_id = user_id
         self.first_name = first_name
         self.language_code = language_code
+        # Extra handler data, e.g. ``tenant=...`` as passed by TenantRuntime.
+        self.context = context or {}
         self._ids = count(1)
 
     @property
@@ -133,7 +141,22 @@ class Conversation:
 
     async def _feed(self, payload: dict[str, Any]) -> None:
         update = Update.model_validate(payload, context={"bot": self.bot})
-        await self.dispatcher.feed_update(self.bot, update)
+        await self.dispatcher.feed_update(self.bot, update, **self.context)
+
+    def as_user(
+        self, user_id: int, first_name: str, language_code: str | None = "uz"
+    ) -> Conversation:
+        """Another user chatting with the same bot (shared dispatcher, session and ids)."""
+        other = Conversation(
+            self.dispatcher,
+            self.bot,
+            user_id=user_id,
+            first_name=first_name,
+            language_code=language_code,
+            context=self.context,
+        )
+        other._ids = self._ids
+        return other
 
 
 def recording_bot(token: str = "123456:" + "T" * 35) -> Bot:

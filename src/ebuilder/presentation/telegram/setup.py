@@ -14,7 +14,7 @@ from dishka.integrations.aiogram import inject, inject_router, setup_dishka
 from ebuilder.config import Settings
 from ebuilder.presentation.telegram.platform.router import build_platform_router
 from ebuilder.presentation.telegram.platform.runtime import PlatformBot
-from ebuilder.presentation.telegram.templates import TEMPLATE_ROUTERS
+from ebuilder.presentation.telegram.templates.registry import TEMPLATE_ROUTERS
 from ebuilder.presentation.telegram.tenant_runtime import TenantRuntime
 
 if TYPE_CHECKING:

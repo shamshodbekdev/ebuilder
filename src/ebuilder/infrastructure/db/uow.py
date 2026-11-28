@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Self
 from ebuilder.infrastructure.db.ledger import SqlLedger
 from ebuilder.infrastructure.db.repositories.bots import SqlBotRepository
 from ebuilder.infrastructure.db.repositories.deposits import SqlDepositRepository
+from ebuilder.infrastructure.db.repositories.members import SqlTenantMemberRepository
 from ebuilder.infrastructure.db.repositories.users import SqlUserRepository
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ class _Active:
     bots: SqlBotRepository
     deposits: SqlDepositRepository
     ledger: SqlLedger
+    members: SqlTenantMemberRepository
 
 
 class SqlAlchemyUnitOfWork:
@@ -50,6 +52,10 @@ class SqlAlchemyUnitOfWork:
     def ledger(self) -> SqlLedger:
         return self._require().ledger
 
+    @property
+    def members(self) -> SqlTenantMemberRepository:
+        return self._require().members
+
     async def __aenter__(self) -> Self:
         if self._active is not None:
             raise RuntimeError("unit of work is already active; nested use is not supported")
@@ -60,6 +66,7 @@ class SqlAlchemyUnitOfWork:
             bots=SqlBotRepository(session),
             deposits=SqlDepositRepository(session),
             ledger=SqlLedger(session),
+            members=SqlTenantMemberRepository(session),
         )
         return self
 

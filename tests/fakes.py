@@ -29,6 +29,7 @@ from ebuilder.application.ports.telegram import (
     InvalidBotTokenError,
     TelegramApiError,
 )
+from ebuilder.application.ports.tenants import DuplicateMemberError
 from ebuilder.domain.billing.entities import (
     Balance,
     Deposit,
@@ -40,6 +41,7 @@ from ebuilder.domain.billing.entities import (
     PaymentProvider,
 )
 from ebuilder.domain.shared.money import Money
+from ebuilder.domain.tenants.members import ReferrerRank, TenantMember
 from ebuilder.domain.users.entities import TelegramUserId, User, UserId
 
 if TYPE_CHECKING:
@@ -64,6 +66,7 @@ class _State:
     deposits: dict[DepositId, Deposit] = field(default_factory=dict)
     bots: dict[BotId, Bot] = field(default_factory=dict)
     entries: list[LedgerEntry] = field(default_factory=list)
+    members: dict[tuple[BotId, int], TenantMember] = field(default_factory=dict)
 
 
 class FakeDatabase:
@@ -263,6 +266,54 @@ class _Ledger:
         return rows[:limit]
 
 
+class _Members:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def get(self, bot_id: BotId, telegram_user_id: int) -> TenantMember | None:
+        return copy.deepcopy(self._s.members.get((bot_id, telegram_user_id)))
+
+    async def add(self, member: TenantMember) -> TenantMember:
+        key = (member.bot_id, member.telegram_user_id)
+        if key in self._s.members:
+            raise DuplicateMemberError("conflict")
+        self._s.members[key] = copy.deepcopy(member)
+        return member
+
+    async def save(self, member: TenantMember) -> None:
+        stored = self._s.members[(member.bot_id, member.telegram_user_id)]
+        stored.first_name, stored.username, stored.language = (
+            member.first_name,
+            member.username,
+            member.language,
+        )
+
+    async def count(self, bot_id: BotId, *, joined_since: datetime | None = None) -> int:
+        return sum(
+            1
+            for (b, _), m in self._s.members.items()
+            if b == bot_id
+            and (joined_since is None or (m.joined_at or joined_since) >= joined_since)
+        )
+
+    async def invited_count(self, bot_id: BotId, referrer_telegram_id: int) -> int:
+        return sum(
+            1
+            for (b, _), m in self._s.members.items()
+            if b == bot_id and m.referrer_telegram_id == referrer_telegram_id
+        )
+
+    async def top_referrers(self, bot_id: BotId, *, limit: int) -> Sequence[ReferrerRank]:
+        mine = [m for (b, _), m in self._s.members.items() if b == bot_id]
+        ranks = []
+        for m in mine:
+            invited = sum(1 for x in mine if x.referrer_telegram_id == m.telegram_user_id)
+            if invited:
+                ranks.append((m, invited))
+        ranks.sort(key=lambda r: (-r[1], r[0].joined_at or datetime.min.replace(tzinfo=UTC)))
+        return [ReferrerRank(m.telegram_user_id, m.first_name, n) for m, n in ranks[:limit]]
+
+
 class FakeUnitOfWork:
     """Works on a private copy of the database state; ``commit`` publishes it."""
 
@@ -285,6 +336,10 @@ class FakeUnitOfWork:
     @property
     def ledger(self) -> _Ledger:
         return _Ledger(self._require())
+
+    @property
+    def members(self) -> _Members:
+        return _Members(self._require())
 
     async def __aenter__(self) -> Self:
         if self._work is not None:
