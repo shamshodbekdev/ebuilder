@@ -22,8 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from ebuilder import __version__
 from ebuilder.application.bots.catalog import DEFAULT_CATALOG
 from ebuilder.application.bots.create_bot import CreateBot
+from ebuilder.application.bots.expiry import SuspendExpiredBots
 from ebuilder.application.bots.resolve_tenant import ResolveTenantBot
 from ebuilder.application.bots.webhooks import BotWebhooks
+from ebuilder.application.notifications.daily_summary import QueueDailySummary
 from ebuilder.application.notifications.deliver import DeliverNotifications
 from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
 from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
@@ -80,6 +82,7 @@ from ebuilder.application.users.register_user import RegisterUser
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
 from ebuilder.domain.bots.catalog import Catalog
 from ebuilder.domain.tenants.feedback import FeedbackPolicy
+from ebuilder.domain.users.entities import TelegramUserId
 from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -345,6 +348,12 @@ class BotsProvider(Provider):
     ) -> CreateBot:
         return CreateBot(uow, telegram, cipher, webhooks, catalog, clock)
 
+    @provide(scope=Scope.REQUEST)
+    def suspend_expired(
+        self, uow: UnitOfWork, telegram: TelegramBotApi, cipher: TokenCipher, clock: Clock
+    ) -> SuspendExpiredBots:
+        return SuspendExpiredBots(uow, telegram, cipher, clock)
+
 
 class DatabaseProvider(Provider):
     @provide(scope=Scope.APP)
@@ -397,6 +406,13 @@ class NotificationsProvider(Provider):
             renderer,
             clock,
             token=settings.telegram.platform_bot_token.get_secret_value(),
+        )
+
+    @provide(scope=Scope.REQUEST)
+    def daily_summary(self, uow: UnitOfWork, clock: Clock, settings: Settings) -> QueueDailySummary:
+        admin = settings.telegram.admin_id
+        return QueueDailySummary(
+            uow, clock, admin=TelegramUserId(admin) if admin is not None else None
         )
 
 

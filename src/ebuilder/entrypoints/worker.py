@@ -12,6 +12,8 @@ from typing import Any, ClassVar
 from arq import cron, run_worker
 from arq.connections import RedisSettings
 
+from ebuilder.application.bots.expiry import SuspendExpiredBots
+from ebuilder.application.notifications.daily_summary import QueueDailySummary
 from ebuilder.application.notifications.deliver import DeliverNotifications
 from ebuilder.application.payments.maintenance import (
     ExpireStaleDeposits,
@@ -43,6 +45,18 @@ async def deliver_notifications(ctx: dict[str, Any]) -> None:
         await job()
 
 
+async def suspend_expired_bots(ctx: dict[str, Any]) -> None:
+    async with ctx["container"]() as request:
+        job = await request.get(SuspendExpiredBots)
+        await job()
+
+
+async def daily_summary(ctx: dict[str, Any]) -> None:
+    async with ctx["container"]() as request:
+        job = await request.get(QueueDailySummary)
+        await job()
+
+
 async def startup(ctx: dict[str, Any]) -> None:
     settings = Settings()
     ctx["settings"] = settings
@@ -60,6 +74,9 @@ class WorkerSettings:
         cron(reconcile_checkout, second={0}, unique=True, timeout=55),
         # Every 5 s: "balance credited" arrives within seconds of the payment.
         cron(deliver_notifications, second=set(range(0, 60, 5)), unique=True, timeout=30),
+        cron(suspend_expired_bots, second={15}, unique=True, timeout=55),
+        # 04:00 UTC is 09:00 in Tashkent.
+        cron(daily_summary, hour={4}, minute={0}, second={0}, unique=True, timeout=60),
         cron(expire_deposits, minute=set(range(0, 60, 5)), second={30}, unique=True, timeout=60),
     ]
     on_startup = startup

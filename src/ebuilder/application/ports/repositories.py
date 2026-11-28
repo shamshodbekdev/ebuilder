@@ -6,6 +6,7 @@ transaction boundary, so a use case either persists everything it changed or not
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -16,6 +17,22 @@ if TYPE_CHECKING:
     from ebuilder.domain.bots.entities import Bot, BotId
     from ebuilder.domain.shared.money import Money
     from ebuilder.domain.users.entities import TelegramUserId, User, UserId
+
+
+@dataclass(frozen=True, slots=True)
+class FleetSnapshot:
+    """Bot counts for the admin's daily summary."""
+
+    active: int
+    expiring_soon: int  # active, but paid_until falls within the horizon
+    ended: int  # suspended, with paid_until inside the reporting window
+    ended_usernames: tuple[str, ...]  # a sample of those, most recent first
+
+
+@dataclass(frozen=True, slots=True)
+class DepositTotals:
+    count: int
+    amount: Money
 
 
 class UserRepository(Protocol):
@@ -53,6 +70,18 @@ class BotRepository(Protocol):
 
     async def save(self, bot: Bot) -> None: ...
 
+    async def list_expired(self, now: datetime, *, limit: int) -> Sequence[Bot]:
+        """Active bots whose ``paid_until`` has passed, oldest expiry first, each row locked
+        until the unit of work ends. Rows locked elsewhere are skipped, not waited for."""
+        ...
+
+    async def fleet_snapshot(
+        self, *, since: datetime, until: datetime, horizon: datetime, sample: int
+    ) -> FleetSnapshot:
+        """Counts as of ``until``: subscriptions that ended in [since, until) and stayed
+        suspended, and active bots that expire before ``horizon``."""
+        ...
+
 
 class DepositRepository(Protocol):
     async def get(self, deposit_id: DepositId, *, for_update: bool = False) -> Deposit | None:
@@ -89,6 +118,10 @@ class DepositRepository(Protocol):
         ...
 
     async def save(self, deposit: Deposit) -> None: ...
+
+    async def settled_totals(self, *, since: datetime, until: datetime) -> DepositTotals:
+        """Number and sum of deposits paid in [since, until), across providers."""
+        ...
 
 
 class DuplicateDepositError(Exception):

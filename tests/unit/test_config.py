@@ -28,6 +28,10 @@ def test_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.db.host == "postgres"
     assert settings.db.password.get_secret_value() == "pw"
+    assert settings.telegram.admin_id is None
+
+    monkeypatch.setenv("TELEGRAM__ADMIN_ID", "6586600123")
+    assert Settings(_env_file=None).telegram.admin_id == 6586600123  # type: ignore[call-arg]
 
 
 def test_missing_required_secret_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,3 +121,14 @@ def test_retired_keys_parse_from_comma_separated_env(monkeypatch: pytest.MonkeyP
     current, retired = Settings(_env_file=None).security.encryption_keys()  # type: ignore[call-arg]
     assert current == b"t" * 32
     assert retired == [b"1" * 32, b"2" * 32]
+
+
+@pytest.mark.parametrize("bad", [0, -5])
+def test_admin_id_must_be_a_user_id(bad: int) -> None:
+    with pytest.raises(ValidationError):
+        TelegramSettings(
+            platform_bot_token=SecretStr("1:a"),
+            platform_webhook_secret=SecretStr("x" * 32),
+            tenant_webhook_key=SecretStr("y" * 32),
+            admin_id=bad,
+        )

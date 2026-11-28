@@ -17,7 +17,10 @@ from typing import TYPE_CHECKING, NewType, Self
 from ebuilder.domain.shared.errors import InvalidStateTransitionError, ValidationError
 
 if TYPE_CHECKING:
+    from datetime import date
+
     from ebuilder.domain.billing.entities import Deposit
+    from ebuilder.domain.bots.entities import Bot
     from ebuilder.domain.users.entities import UserId
 
 NotificationId = NewType("NotificationId", int)
@@ -34,6 +37,8 @@ _MAX_ERROR = 200
 
 class NotificationKind(StrEnum):
     DEPOSIT_CREDITED = "deposit_credited"
+    BOT_SUSPENDED = "bot_suspended"  # to the owner, when the subscription ran out
+    DAILY_SUMMARY = "daily_summary"  # to the platform admin
 
 
 class NotificationStatus(StrEnum):
@@ -77,6 +82,27 @@ class Notification:
             kind=NotificationKind.DEPOSIT_CREDITED,
             dedupe_key=f"deposit:{deposit.id}",
             payload={"amount": deposit.amount.tiyin, "provider": deposit.provider.value},
+            next_attempt_at=now,
+        )
+
+    @classmethod
+    def bot_suspended(cls, bot: Bot, now: datetime) -> Self:
+        # Keyed by the period that ended: after a renewal, the next expiry is a new event.
+        return cls(
+            user_id=bot.owner_id,
+            kind=NotificationKind.BOT_SUSPENDED,
+            dedupe_key=f"bot_suspended:{bot.id}:{bot.paid_until.isoformat()}",
+            payload={"username": bot.username, "paid_until": bot.paid_until.isoformat()},
+            next_attempt_at=now,
+        )
+
+    @classmethod
+    def daily_summary(cls, admin: UserId, day: date, payload: Payload, now: datetime) -> Self:
+        return cls(
+            user_id=admin,
+            kind=NotificationKind.DAILY_SUMMARY,
+            dedupe_key=f"daily_summary:{day.isoformat()}",
+            payload={"day": day.isoformat(), **payload},
             next_attempt_at=now,
         )
 

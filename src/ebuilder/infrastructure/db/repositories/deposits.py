@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
-from ebuilder.application.ports.repositories import DuplicateDepositError
+from ebuilder.application.ports.repositories import DepositTotals, DuplicateDepositError
 from ebuilder.domain.billing.entities import Deposit, DepositId, DepositStatus, PaymentProvider
 from ebuilder.domain.shared.money import Money
 from ebuilder.domain.users.entities import UserId
@@ -96,6 +96,18 @@ class SqlDepositRepository:
             raise LookupError(f"deposit {deposit.id} does not exist")
         _apply(deposit, row)
         await self._session.flush()
+
+    async def settled_totals(self, *, since: datetime, until: datetime) -> DepositTotals:
+        count, total = (
+            await self._session.execute(
+                select(func.count(), func.coalesce(func.sum(DepositModel.amount), 0)).where(
+                    DepositModel.status == DepositStatus.SUCCEEDED.value,
+                    DepositModel.paid_at >= since,
+                    DepositModel.paid_at < until,
+                )
+            )
+        ).one()
+        return DepositTotals(count=count, amount=Money(int(total)))
 
     async def _one(self, stmt: Select[tuple[DepositModel]], *, for_update: bool) -> Deposit | None:
         if for_update:

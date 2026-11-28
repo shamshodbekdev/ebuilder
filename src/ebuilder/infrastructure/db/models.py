@@ -401,7 +401,9 @@ class NotificationModel(TimestampMixin, Base):
     last_error: Mapped[str | None] = mapped_column(String(200))
 
     __table_args__ = (
-        CheckConstraint("kind IN ('deposit_credited')", name="kind_valid"),
+        CheckConstraint(
+            "kind IN ('deposit_credited', 'bot_suspended', 'daily_summary')", name="kind_valid"
+        ),
         CheckConstraint("status IN ('pending', 'sent', 'failed')", name="status_valid"),
         CheckConstraint("(status = 'sent') = (sent_at IS NOT NULL)", name="sent_iff_sent_at"),
         CheckConstraint("attempts >= 0", name="attempts_non_negative"),

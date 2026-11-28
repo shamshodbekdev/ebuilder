@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from ebuilder.domain.billing.entities import Deposit, DepositId, DepositStatus, PaymentProvider
+from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.notifications.entities import (
     MAX_ATTEMPTS,
     Notification,
@@ -122,3 +123,31 @@ def test_retry_after_from_telegram_is_respected() -> None:
     assert n.next_attempt_at == NOW + timedelta(minutes=5)
     n.retry_later(NOW, "rate_limited", not_before=timedelta(seconds=1))
     assert n.next_attempt_at == NOW + timedelta(minutes=2)  # backoff wins when longer
+
+
+def test_bot_suspended_is_keyed_by_the_period_that_ended() -> None:
+    bot = Bot(
+        id=BotId(uuid4()),
+        owner_id=UserId(3),
+        telegram_bot_id=5,
+        username="shop_bot",
+        template_code="feedback",
+        token_ciphertext=b"x",
+        token_fingerprint="f" * 16,
+        webhook_id="w" * 24,
+        status=BotStatus.SUSPENDED,
+        paid_until=NOW,
+    )
+    n = Notification.bot_suspended(bot, NOW)
+    assert (n.user_id, n.kind) == (UserId(3), NotificationKind.BOT_SUSPENDED)
+    assert n.dedupe_key == f"bot_suspended:{bot.id}:{NOW.isoformat()}"
+    assert n.payload == {"username": "shop_bot", "paid_until": NOW.isoformat()}
+    bot.paid_until = NOW + timedelta(days=30)
+    assert Notification.bot_suspended(bot, NOW).dedupe_key != n.dedupe_key
+
+
+def test_daily_summary_is_keyed_by_day() -> None:
+    n = Notification.daily_summary(UserId(1), NOW.date(), {"active": 3}, NOW)
+    assert n.kind is NotificationKind.DAILY_SUMMARY
+    assert n.dedupe_key == "daily_summary:2026-11-28"
+    assert n.payload == {"day": "2026-11-28", "active": 3}

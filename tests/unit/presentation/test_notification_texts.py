@@ -40,3 +40,67 @@ def test_every_kind_is_translated() -> None:
     for kind in NotificationKind:
         for language, texts in TEXTS.items():
             assert f"notify.{kind.value}" in texts, (kind, language)
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        (
+            "uz",
+            "⏸ <b>@shop_bot</b> to'xtatildi: obuna muddati 28.11.2026 05:00 da tugadi.\n\n"
+            "Bot sozlamalari va ma'lumotlari saqlanadi. Obunani uzaytirsangiz, bot yana ishlaydi.",
+        ),
+        (
+            "ru",
+            "⏸ <b>@shop_bot</b> приостановлен: подписка закончилась 28.11.2026 05:00.\n\n"
+            "Настройки и данные бота сохранены. Продлите подписку, и бот снова заработает.",
+        ),
+    ],
+)
+def test_bot_suspended_in_tashkent_time(language: str, expected: str) -> None:
+    text = PlatformNotificationRenderer().render(
+        notification(
+            NotificationKind.BOT_SUSPENDED,
+            username="shop_bot",
+            paid_until="2026-11-28T00:00:00+00:00",
+        ),
+        language=language,
+        balance=Money(0),
+    )
+    assert text == expected
+
+
+def summary(**overrides: str | int) -> Notification:
+    payload: dict[str, str | int] = {
+        "day": "2026-11-28",
+        "active": 12,
+        "expiring_soon": 3,
+        "ended": 2,
+        "ended_usernames": "a_bot b_bot",
+        "deposits": 4,
+        "revenue": 17_500_000,
+    }
+    return notification(NotificationKind.DAILY_SUMMARY, **{**payload, **overrides})
+
+
+def test_daily_summary() -> None:
+    text = PlatformNotificationRenderer().render(summary(), language="uz", balance=Money(0))
+    assert text == (
+        "📊 <b>Kunlik hisobot · 28.11.2026</b>\n\n"
+        "🤖 Faol botlar: <b>12</b>\n"
+        "⏳ 3 kun ichida tugaydi: <b>3</b>\n"
+        "⏸ So'nggi 24 soatda to'xtatildi: <b>2</b>\n@a_bot, @b_bot\n\n"
+        "💰 To'lovlar (24 soat): <b>4</b> ta, <b>175 000 UZS</b>"
+    )
+
+
+def test_daily_summary_in_russian_marks_a_truncated_list() -> None:
+    text = PlatformNotificationRenderer().render(summary(ended=15), language="ru", balance=Money(0))
+    assert "Приостановлено за 24 часа: <b>15</b>\n@a_bot, @b_bot…\n" in text
+
+
+def test_daily_summary_without_suspensions_has_no_list() -> None:
+    text = PlatformNotificationRenderer().render(
+        summary(ended=0, ended_usernames=""), language="uz", balance=Money(0)
+    )
+    assert "to'xtatildi: <b>0</b>\n\n💰" in text

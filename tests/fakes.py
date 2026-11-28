@@ -20,9 +20,11 @@ from ebuilder.application.ports.payments import (
     ProviderPaymentStatus,
 )
 from ebuilder.application.ports.repositories import (
+    DepositTotals,
     DuplicateBotError,
     DuplicateDepositError,
     DuplicateUserError,
+    FleetSnapshot,
 )
 from ebuilder.application.ports.telegram import (
     BotIdentity,
@@ -178,6 +180,29 @@ class _Bots:
     async def save(self, bot: Bot) -> None:
         self._s.bots[bot.id] = copy.deepcopy(bot)
 
+    async def list_expired(self, now: datetime, *, limit: int) -> Sequence[Bot]:
+        expired = [
+            b for b in self._s.bots.values() if b.status.value == "active" and b.paid_until <= now
+        ]
+        return [copy.deepcopy(b) for b in sorted(expired, key=lambda b: b.paid_until)[:limit]]
+
+    async def fleet_snapshot(
+        self, *, since: datetime, until: datetime, horizon: datetime, sample: int
+    ) -> FleetSnapshot:
+        bots = list(self._s.bots.values())
+        active = [b for b in bots if b.status.value == "active"]
+        ended = sorted(
+            (b for b in bots if b.status.value == "suspended" and since <= b.paid_until < until),
+            key=lambda b: b.paid_until,
+            reverse=True,
+        )
+        return FleetSnapshot(
+            active=len(active),
+            expiring_soon=sum(b.paid_until < horizon for b in active),
+            ended=len(ended),
+            ended_usernames=tuple(b.username for b in ended[:sample]),
+        )
+
 
 class _Deposits:
     def __init__(self, s: _State) -> None:
@@ -252,6 +277,14 @@ class _Deposits:
             if same_external or humo_clash:
                 raise DuplicateDepositError("conflict")
         self._s.deposits[deposit.id] = copy.deepcopy(deposit)
+
+    async def settled_totals(self, *, since: datetime, until: datetime) -> DepositTotals:
+        paid = [
+            d
+            for d in self._s.deposits.values()
+            if d.status is DepositStatus.SUCCEEDED and d.paid_at and since <= d.paid_at < until
+        ]
+        return DepositTotals(len(paid), Money(sum(d.amount.tiyin for d in paid)))
 
     async def save(self, deposit: Deposit) -> None:
         self._s.deposits[deposit.id] = copy.deepcopy(deposit)
@@ -536,6 +569,8 @@ class FakeTelegramApi:
         self.unreachable: set[int] = set()
         # Raised, in order, by the next send_message calls (to script outages and limits).
         self.send_errors: list[Exception] = []
+        self.delete_errors: dict[str, Exception] = {}  # token -> error raised by deleteWebhook
+        self.dropped_pending: list[bool] = []
 
     def register(self, token: str, bot_id: int, username: str) -> None:
         self.identities[token] = BotIdentity(id=bot_id, username=username, first_name=username)
@@ -560,6 +595,9 @@ class FakeTelegramApi:
         }
 
     async def delete_webhook(self, token: str, *, drop_pending_updates: bool = False) -> None:
+        if token in self.delete_errors:
+            raise self.delete_errors[token]
+        self.dropped_pending.append(drop_pending_updates)
         self.webhooks.pop(token, None)
         self.deleted.append(token)
 

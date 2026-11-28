@@ -28,6 +28,17 @@ _UZ: dict[str, str] = {
     "notify.deposit_credited": (
         "✅ Hisobingiz to'ldirildi: <b>+{amount}</b>\n💰 Joriy balans: <b>{balance}</b>"
     ),
+    "notify.bot_suspended": (
+        "⏸ <b>@{username}</b> to'xtatildi: obuna muddati {paid_until} da tugadi.\n\n"
+        "Bot sozlamalari va ma'lumotlari saqlanadi. Obunani uzaytirsangiz, bot yana ishlaydi."
+    ),
+    "notify.daily_summary": (
+        "📊 <b>Kunlik hisobot · {day}</b>\n\n"
+        "🤖 Faol botlar: <b>{active}</b>\n"
+        "⏳ 3 kun ichida tugaydi: <b>{expiring_soon}</b>\n"
+        "⏸ So'nggi 24 soatda to'xtatildi: <b>{ended}</b>{ended_list}\n\n"
+        "💰 To'lovlar (24 soat): <b>{deposits}</b> ta, <b>{revenue}</b>"
+    ),
     "topup.choose_provider": "To'lov usulini tanlang:",
     "topup.no_providers": "Hozircha to'lov usullari mavjud emas. Keyinroq urinib ko'ring.",
     "topup.provider.checkout": "💳 Click / Payme / Plum",
@@ -101,6 +112,17 @@ _RU: dict[str, str] = {
     "balance.empty": "\n\nОпераций пока нет.",
     "notify.deposit_credited": (
         "✅ Баланс пополнен: <b>+{amount}</b>\n💰 Текущий баланс: <b>{balance}</b>"
+    ),
+    "notify.bot_suspended": (
+        "⏸ <b>@{username}</b> приостановлен: подписка закончилась {paid_until}.\n\n"
+        "Настройки и данные бота сохранены. Продлите подписку, и бот снова заработает."
+    ),
+    "notify.daily_summary": (
+        "📊 <b>Ежедневный отчёт · {day}</b>\n\n"
+        "🤖 Активных ботов: <b>{active}</b>\n"
+        "⏳ Истекают в течение 3 дней: <b>{expiring_soon}</b>\n"
+        "⏸ Приостановлено за 24 часа: <b>{ended}</b>{ended_list}\n\n"
+        "💰 Платежи (24 часа): <b>{deposits}</b>, <b>{revenue}</b>"
     ),
     "topup.choose_provider": "Выберите способ оплаты:",
     "topup.no_providers": "Способы оплаты пока недоступны. Попробуйте позже.",

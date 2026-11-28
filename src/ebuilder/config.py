@@ -70,6 +70,9 @@ class TelegramSettings(BaseModel):
     tenant_webhook_key: SecretStr = Field(min_length=32)
     # Override to use a self-hosted Bot API server.
     api_base_url: HttpUrl = HttpUrl("https://api.telegram.org")
+    # Telegram user id of the platform admin, who gets the daily summary. They must have
+    # started the platform bot. Unset: no summary is sent.
+    admin_id: int | None = Field(default=None, gt=0)
 
 
 def _decode_key(encoded: str) -> bytes:

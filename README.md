@@ -247,7 +247,7 @@ deploy/scripts/issue-cert.sh admin@example.com   # first Let's Encrypt certifica
 |---|---|---|
 | `nginx` | TLS termination, HTTP→HTTPS redirect, rate limiting, Telegram IP allow-list on `/webhook/` | `:80`, `:443` |
 | `migrate` | One-shot `alembic upgrade head`; `api` starts only after it succeeds | internal only |
-| `worker` | arq jobs: notification delivery (every 5 s), Checkout.uz reconciliation (every minute), deposit expiry (every 5 min) | outbound only |
+| `worker` | arq jobs: notification delivery (every 5 s), subscription expiry and Checkout.uz reconciliation (every minute), deposit expiry (every 5 min), admin summary (09:00 Tashkent) | outbound only |
 | `humo` | HUMO auto-pay listener; one replica; opt-in via `--profile humo` | outbound only |
 | `api` | FastAPI + Aiogram webhooks (non-root, read-only FS, all capabilities dropped) | internal only |
 | `postgres` | PostgreSQL 16 (SCRAM auth) | internal network, no egress |
@@ -296,6 +296,20 @@ docker compose run --rm humo ebuilder-humo login
 docker compose --profile humo up -d humo
 ```
 
+## Subscriptions
+
+A bot is served only while it is active and `paid_until` is in the future. The tenant runtime
+checks this on every update, so a bot stops answering the moment its period ends. Every
+minute the worker then suspends such bots. The status change and the owner's "bot suspended"
+message (via the outbox) commit together, and the bot's webhook is removed so Telegram stops
+sending updates. The bot's settings and data are kept. Rows are claimed with
+`FOR UPDATE SKIP LOCKED`, so overlapping runs never suspend or notify twice.
+
+Every day at 09:00 (Tashkent) the admin set in `TELEGRAM__ADMIN_ID` gets a summary: active
+bots, bots expiring within 3 days, bots suspended in the last 24 hours, and deposits received.
+The admin must have started the platform bot once, because Telegram does not let bots message
+users first.
+
 ## Configuration
 
 All settings are environment variables, documented in [`.env.example`](.env.example) and parsed by
@@ -311,6 +325,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | Checkout.uz integration | ✅ |
 | HUMO Auto Pay listener | ✅ |
 | Deposit notifications (outbox) | ✅ |
+| Subscription expiry, admin daily summary | ✅ |
 | Bot construction flow + templates | ⏳ |
 
 ## Contributing

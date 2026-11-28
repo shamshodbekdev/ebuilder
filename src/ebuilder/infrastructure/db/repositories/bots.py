@@ -2,16 +2,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from ebuilder.application.ports.repositories import DuplicateBotError
+from ebuilder.application.ports.repositories import DuplicateBotError, FleetSnapshot
 from ebuilder.domain.bots.entities import Bot, BotId, BotStatus
 from ebuilder.domain.users.entities import UserId
 from ebuilder.infrastructure.db.models import BotModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,6 +70,48 @@ class SqlBotRepository:
             raise LookupError(f"bot {bot.id} does not exist")
         _apply(bot, row)
         await self._session.flush()
+
+    async def list_expired(self, now: datetime, *, limit: int) -> Sequence[Bot]:
+        rows = await self._session.scalars(
+            select(BotModel)
+            .where(BotModel.status == BotStatus.ACTIVE.value, BotModel.paid_until <= now)
+            .order_by(BotModel.paid_until)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        return [_to_entity(r) for r in rows]
+
+    async def fleet_snapshot(
+        self, *, since: datetime, until: datetime, horizon: datetime, sample: int
+    ) -> FleetSnapshot:
+        active = BotModel.status == BotStatus.ACTIVE.value
+        ended = (
+            BotModel.status == BotStatus.SUSPENDED.value,
+            BotModel.paid_until >= since,
+            BotModel.paid_until < until,
+        )
+        counts = (
+            await self._session.execute(
+                select(
+                    func.count().filter(active),
+                    func.count().filter(active, BotModel.paid_until < horizon),
+                    func.count().filter(*ended),
+                )
+            )
+        ).one()
+        usernames = await self._session.scalars(
+            select(BotModel.username)
+            .where(*ended)
+            .order_by(BotModel.paid_until.desc())
+            .limit(sample)
+        )
+        return FleetSnapshot(
+            active=counts[0],
+            expiring_soon=counts[1],
+            ended=counts[2],
+            ended_usernames=tuple(usernames),
+        )
 
 
 def _apply(bot: Bot, row: BotModel) -> None:
