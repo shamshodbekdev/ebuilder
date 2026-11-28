@@ -123,3 +123,24 @@ async def test_transport_error_message_does_not_leak_token(api: TelegramHttpBotA
         await api.get_me(TOKEN)
     assert TOKEN not in str(info.value)
     assert info.value.__cause__ is None
+
+
+@respx.mock
+async def test_send_message_uses_html_without_previews(api: TelegramHttpBotApi) -> None:
+    route = respx.post(f"{API}/sendMessage").respond(json={"ok": True, "result": {}})
+    await api.send_message(TOKEN, 7, "<b>hi</b>")
+    assert json.loads(route.calls.last.request.content) == {
+        "chat_id": 7,
+        "text": "<b>hi</b>",
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+
+
+@respx.mock
+async def test_send_message_to_user_who_blocked_the_bot(api: TelegramHttpBotApi) -> None:
+    respx.post(f"{API}/sendMessage").respond(
+        400, json={"ok": False, "description": "Bad Request: chat not found"}
+    )
+    with pytest.raises(TelegramApiError):
+        await api.send_message(TOKEN, 7, "hi")

@@ -7,6 +7,8 @@ resources it does not use.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from collections.abc import AsyncIterator
 from datetime import timedelta
 
@@ -30,9 +32,14 @@ from ebuilder.application.payments.maintenance import (
     ReconcileCheckoutDeposits,
 )
 from ebuilder.application.payments.match_humo_payment import MatchHumoPayment
-from ebuilder.application.payments.webhook_urls import CheckoutWebhookUrls, WebhookTokenSigner
+from ebuilder.application.payments.webhook_urls import (
+    CheckoutWebhookUrls,
+    MoviePurchaseWebhookUrls,
+    WebhookTokenSigner,
+)
 from ebuilder.application.ports.clock import Clock
 from ebuilder.application.ports.crypto import TokenCipher
+from ebuilder.application.ports.movies import AccessCodeVault, CheckoutGatewayFactory
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
@@ -44,6 +51,23 @@ from ebuilder.application.tenants.feedback import (
     RecordFeedbackDelivery,
 )
 from ebuilder.application.tenants.members import JoinBot, SetMemberBlocked
+from ebuilder.application.tenants.movie_purchases import (
+    ConfirmMoviePurchase,
+    StartMoviePurchase,
+)
+from ebuilder.application.tenants.movies import (
+    AddMovie,
+    DeleteMovie,
+    GenerateAccessCodes,
+    GetMovieCard,
+    GetMovieStats,
+    ListMovies,
+    OpenMovie,
+    RedeemAccessCode,
+    RevokeUnusedCodes,
+    SetMoviePrice,
+)
+from ebuilder.application.tenants.payment_accounts import GetPaymentAccount, SetCheckoutKey
 from ebuilder.application.tenants.referral import (
     GetAudienceStats,
     GetInvitedCount,
@@ -57,9 +81,17 @@ from ebuilder.domain.tenants.feedback import FeedbackPolicy
 from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from ebuilder.infrastructure.payments.checkout_uz import CheckoutUzClient
+from ebuilder.infrastructure.payments.checkout_uz import (
+    DEFAULT_BASE_URL,
+    CheckoutUzClient,
+    CheckoutUzMerchants,
+)
+from ebuilder.infrastructure.security.access_codes import HmacAccessCodeVault
 from ebuilder.infrastructure.security.token_cipher import AesGcmTokenCipher
 from ebuilder.infrastructure.telegram.bot_api import TelegramHttpBotApi
+
+# How long a movie invoice stays payable.
+PURCHASE_TTL = timedelta(hours=1)
 
 # How long a pending deposit stays matchable after its expiry when HUMO is not configured.
 DEFAULT_DEPOSIT_GRACE = timedelta(minutes=30)
@@ -194,6 +226,99 @@ class TenantsProvider(Provider):
         return GetFeedbackOverview(uow, clock)
 
 
+class MoviesProvider(Provider):
+    """The movie-code template. Purchases are paid into bot owners' own Checkout.uz shops, so
+    this works whether or not eBuilder's own Checkout account is configured."""
+
+    @provide(scope=Scope.APP)
+    def vault(self, settings: Settings, cipher: TokenCipher) -> AccessCodeVault:
+        key = settings.security.access_code_key.get_secret_value().encode()
+        return HmacAccessCodeVault(key, cipher)
+
+    @provide(scope=Scope.APP)
+    def merchants(self, settings: Settings, http: httpx.AsyncClient) -> CheckoutGatewayFactory:
+        base = str(settings.checkout.base_url) if settings.checkout else DEFAULT_BASE_URL
+        return CheckoutUzMerchants(http, base_url=base)
+
+    @provide(scope=Scope.APP)
+    def purchase_urls(self, settings: Settings) -> MoviePurchaseWebhookUrls:
+        # A key of its own, derived so that no new secret has to be configured.
+        master = settings.telegram.tenant_webhook_key.get_secret_value().encode()
+        key = hmac.new(master, b"movie-purchase-webhooks", hashlib.sha256).digest()
+        signer = WebhookTokenSigner(key, purpose="movie")
+        return MoviePurchaseWebhookUrls(str(settings.app.public_url), signer)
+
+    @provide(scope=Scope.REQUEST)
+    def add(self, uow: UnitOfWork, clock: Clock) -> AddMovie:
+        return AddMovie(uow, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def list_movies(self, uow: UnitOfWork) -> ListMovies:
+        return ListMovies(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def card(self, uow: UnitOfWork) -> GetMovieCard:
+        return GetMovieCard(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def set_price(self, uow: UnitOfWork) -> SetMoviePrice:
+        return SetMoviePrice(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def delete(self, uow: UnitOfWork, clock: Clock) -> DeleteMovie:
+        return DeleteMovie(uow, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def open_movie(self, uow: UnitOfWork) -> OpenMovie:
+        return OpenMovie(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def generate(self, uow: UnitOfWork, vault: AccessCodeVault) -> GenerateAccessCodes:
+        return GenerateAccessCodes(uow, vault)
+
+    @provide(scope=Scope.REQUEST)
+    def revoke(self, uow: UnitOfWork) -> RevokeUnusedCodes:
+        return RevokeUnusedCodes(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def redeem(self, uow: UnitOfWork, vault: AccessCodeVault, clock: Clock) -> RedeemAccessCode:
+        return RedeemAccessCode(uow, vault, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def stats(self, uow: UnitOfWork) -> GetMovieStats:
+        return GetMovieStats(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def set_key(self, uow: UnitOfWork, cipher: TokenCipher, clock: Clock) -> SetCheckoutKey:
+        return SetCheckoutKey(uow, cipher, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def account(self, uow: UnitOfWork) -> GetPaymentAccount:
+        return GetPaymentAccount(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def start_purchase(
+        self,
+        uow: UnitOfWork,
+        clock: Clock,
+        cipher: TokenCipher,
+        merchants: CheckoutGatewayFactory,
+        urls: MoviePurchaseWebhookUrls,
+    ) -> StartMoviePurchase:
+        return StartMoviePurchase(uow, clock, cipher, merchants, urls, PURCHASE_TTL)
+
+    @provide(scope=Scope.REQUEST)
+    def confirm_purchase(
+        self,
+        uow: UnitOfWork,
+        clock: Clock,
+        cipher: TokenCipher,
+        merchants: CheckoutGatewayFactory,
+        vault: AccessCodeVault,
+    ) -> ConfirmMoviePurchase:
+        return ConfirmMoviePurchase(uow, clock, cipher, merchants, vault)
+
+
 class BotsProvider(Provider):
     @provide(scope=Scope.APP)
     def catalog(self) -> Catalog:
@@ -260,7 +385,7 @@ class CheckoutProvider(Provider):
 
     @provide(scope=Scope.APP)
     def gateway(self, cfg: CheckoutSettings, http: httpx.AsyncClient) -> CheckoutGateway:
-        return CheckoutUzClient(cfg, http)
+        return CheckoutUzClient.from_settings(cfg, http)
 
     @provide(scope=Scope.APP)
     def signer(self, cfg: CheckoutSettings) -> WebhookTokenSigner:
@@ -337,6 +462,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
         UsersProvider(),
         BotsProvider(),
         TenantsProvider(),
+        MoviesProvider(),
         BillingProvider(),
     ]
     if settings.checkout is not None:

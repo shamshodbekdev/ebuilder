@@ -6,6 +6,12 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from ebuilder.application.ports.ledger import Ledger
+    from ebuilder.application.ports.movies import (
+        AccessCodeRepository,
+        MoviePurchaseRepository,
+        MovieRepository,
+        PaymentAccountRepository,
+    )
     from ebuilder.application.ports.repositories import (
         BotRepository,
         DepositRepository,
@@ -39,6 +45,18 @@ class UnitOfWork(Protocol):
 
     @property
     def feedback(self) -> FeedbackRepository: ...
+
+    @property
+    def movies(self) -> MovieRepository: ...
+
+    @property
+    def access_codes(self) -> AccessCodeRepository: ...
+
+    @property
+    def movie_purchases(self) -> MoviePurchaseRepository: ...
+
+    @property
+    def payment_accounts(self) -> PaymentAccountRepository: ...
 
     async def __aenter__(self) -> Self: ...
 

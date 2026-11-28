@@ -146,7 +146,8 @@ class Conversation:
                     "data": callback_data,
                     "message": {
                         "message_id": update_id,
-                        "date": 0,
+                        # date 0 would make aiogram treat it as an InaccessibleMessage
+                        "date": 1,
                         "chat": {"id": self.user_id, "type": "private"},
                         "text": "...",
                     },

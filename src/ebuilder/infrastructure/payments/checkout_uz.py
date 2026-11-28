@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -73,19 +73,37 @@ class _StatusResponse(_Wire):
 
 # ---------------------------------------------------------------- client
 
+DEFAULT_BASE_URL = "https://checkout.uz/api/v2"
+
 
 class CheckoutUzClient:
     """Implements the ``CheckoutGateway`` port."""
 
-    def __init__(self, settings: CheckoutSettings, http: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        api_key: str,
+        base_url: str = DEFAULT_BASE_URL,
+        return_url: str | None = None,
+        timeout_seconds: float = 15.0,
+    ) -> None:
         self._http = http
-        self._base = str(settings.base_url).rstrip("/")
-        self._headers = {
-            "Authorization": f"Bearer {settings.api_key.get_secret_value()}",
-            "Accept": "application/json",
-        }
-        self._return_url = str(settings.return_url) if settings.return_url else None
-        self._timeout = settings.timeout_seconds
+        self._base = base_url.rstrip("/")
+        self._headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        self._return_url = return_url
+        self._timeout = timeout_seconds
+
+    @classmethod
+    def from_settings(cls, settings: CheckoutSettings, http: httpx.AsyncClient) -> Self:
+        """eBuilder's own shop (platform balance top-ups)."""
+        return cls(
+            http,
+            api_key=settings.api_key.get_secret_value(),
+            base_url=str(settings.base_url),
+            return_url=str(settings.return_url) if settings.return_url else None,
+            timeout_seconds=settings.timeout_seconds,
+        )
 
     async def create_invoice(
         self,
@@ -187,3 +205,16 @@ def _parse_time(value: str | None) -> datetime | None:
     except ValueError:
         return None
     return local.astimezone(UTC)
+
+
+class CheckoutUzMerchants:
+    """Implements ``CheckoutGatewayFactory``: a client per bot owner's shop, sharing one pool."""
+
+    def __init__(self, http: httpx.AsyncClient, *, base_url: str = DEFAULT_BASE_URL) -> None:
+        self._http = http
+        self._base_url = base_url
+
+    def for_merchant(self, api_key: str, *, return_url: str | None) -> CheckoutUzClient:
+        return CheckoutUzClient(
+            self._http, api_key=api_key, base_url=self._base_url, return_url=return_url
+        )

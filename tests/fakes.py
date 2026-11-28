@@ -48,6 +48,15 @@ from ebuilder.domain.tenants.feedback import (
     FeedbackStatus,
 )
 from ebuilder.domain.tenants.members import ReferrerRank, TenantMember
+from ebuilder.domain.tenants.movies import (
+    AccessCode,
+    AccessCodeId,
+    Movie,
+    MovieId,
+    MoviePurchase,
+    PaymentAccount,
+    PurchaseId,
+)
 from ebuilder.domain.users.entities import TelegramUserId, User, UserId
 
 if TYPE_CHECKING:
@@ -74,6 +83,10 @@ class _State:
     entries: list[LedgerEntry] = field(default_factory=list)
     members: dict[tuple[BotId, int], TenantMember] = field(default_factory=dict)
     feedback: dict[FeedbackId, Feedback] = field(default_factory=dict)
+    movies: dict[MovieId, Movie] = field(default_factory=dict)
+    access_codes: dict[AccessCodeId, AccessCode] = field(default_factory=dict)
+    purchases: dict[PurchaseId, MoviePurchase] = field(default_factory=dict)
+    payment_accounts: dict[BotId, PaymentAccount] = field(default_factory=dict)
 
 
 class FakeDatabase:
@@ -413,6 +426,22 @@ class FakeUnitOfWork:
     def feedback(self) -> _Feedback:
         return _Feedback(self._require())
 
+    @property
+    def movies(self) -> fakes_movies.FakeMovies:
+        return fakes_movies.FakeMovies(self._require())
+
+    @property
+    def access_codes(self) -> fakes_movies.FakeAccessCodes:
+        return fakes_movies.FakeAccessCodes(self._require())
+
+    @property
+    def movie_purchases(self) -> fakes_movies.FakePurchases:
+        return fakes_movies.FakePurchases(self._require())
+
+    @property
+    def payment_accounts(self) -> fakes_movies.FakePaymentAccounts:
+        return fakes_movies.FakePaymentAccounts(self._require())
+
     async def __aenter__(self) -> Self:
         if self._work is not None:
             raise RuntimeError("unit of work is already active")
@@ -496,6 +525,8 @@ class FakeTelegramApi:
         self.deleted: list[str] = []
         self.fail_set_webhook = False
         self.fail_get_me = False
+        self.sent: list[tuple[str, int, str]] = []
+        self.unreachable: set[int] = set()
 
     def register(self, token: str, bot_id: int, username: str) -> None:
         self.identities[token] = BotIdentity(id=bot_id, username=username, first_name=username)
@@ -522,3 +553,12 @@ class FakeTelegramApi:
     async def delete_webhook(self, token: str, *, drop_pending_updates: bool = False) -> None:
         self.webhooks.pop(token, None)
         self.deleted.append(token)
+
+    async def send_message(self, token: str, chat_id: int, text: str) -> None:
+        if chat_id in self.unreachable:
+            raise TelegramApiError("Forbidden: bot was blocked by the user")
+        self.sent.append((token, chat_id, text))
+
+
+# Imported last: fakes_movies builds on FakeCheckoutGateway defined above.
+from tests import fakes_movies  # noqa: E402

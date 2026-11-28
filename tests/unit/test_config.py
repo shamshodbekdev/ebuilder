@@ -22,6 +22,7 @@ def test_settings_load_from_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
     monkeypatch.setenv("TELEGRAM__TENANT_WEBHOOK_KEY", "y" * 32)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
+    monkeypatch.setenv("SECURITY__ACCESS_CODE_KEY", "a" * 32)
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
@@ -62,6 +63,7 @@ def test_humo_session_is_optional_until_login(monkeypatch: pytest.MonkeyPatch) -
         "TELEGRAM__PLATFORM_WEBHOOK_SECRET": "x" * 32,
         "TELEGRAM__TENANT_WEBHOOK_KEY": "y" * 32,
         "SECURITY__TOKEN_ENCRYPTION_KEY": TEST_ENCRYPTION_KEY,
+        "SECURITY__ACCESS_CODE_KEY": "a" * 32,
         "HUMO__API_ID": "123",
         "HUMO__API_HASH": "hash",
         "HUMO__CARD_NUMBER": "9860123412341234",
@@ -92,7 +94,14 @@ def test_empty_humo_session_counts_as_missing() -> None:
 @pytest.mark.parametrize("bad", ["k", "not base64!!", base64.urlsafe_b64encode(b"x" * 16).decode()])
 def test_encryption_key_must_be_32_bytes_base64(bad: str) -> None:
     with pytest.raises(ValidationError):
-        SecuritySettings(token_encryption_key=SecretStr(bad))
+        SecuritySettings(token_encryption_key=SecretStr(bad), access_code_key=SecretStr("a" * 32))
+
+
+def test_access_code_key_must_be_long() -> None:
+    with pytest.raises(ValidationError, match="access_code_key"):
+        SecuritySettings(
+            token_encryption_key=SecretStr(TEST_ENCRYPTION_KEY), access_code_key=SecretStr("short")
+        )
 
 
 def test_retired_keys_parse_from_comma_separated_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,6 +112,7 @@ def test_retired_keys_parse_from_comma_separated_env(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("TELEGRAM__PLATFORM_WEBHOOK_SECRET", "x" * 32)
     monkeypatch.setenv("TELEGRAM__TENANT_WEBHOOK_KEY", "y" * 32)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
+    monkeypatch.setenv("SECURITY__ACCESS_CODE_KEY", "a" * 32)
     monkeypatch.setenv("SECURITY__TOKEN_ENCRYPTION_RETIRED_KEYS", f"{old1}, {old2}")
     current, retired = Settings(_env_file=None).security.encryption_keys()  # type: ignore[call-arg]
     assert current == b"t" * 32

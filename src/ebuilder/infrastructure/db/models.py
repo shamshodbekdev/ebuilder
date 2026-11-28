@@ -17,6 +17,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     LargeBinary,
     MetaData,
     String,
@@ -267,3 +268,114 @@ class FeedbackMessageModel(TimestampMixin, Base):
         Index("ix_feedback_messages_sender_recent", "bot_id", "sender_telegram_id", "created_at"),
         Index("ix_feedback_messages_bot_created", "bot_id", "created_at"),
     )
+
+
+class MovieModel(TimestampMixin, Base):
+    """Movies of movie-code bots. Soft-deleted, so a public code never points elsewhere."""
+
+    __tablename__ = "movies"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    bot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"))
+    code: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    file_id: Mapped[str] = mapped_column(String(255))
+    media_kind: Mapped[str] = mapped_column(String(16))
+    price: Mapped[int | None] = mapped_column(BigInteger)  # tiyin; NULL = free
+    deleted_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("bot_id", "code", name="uq_movies_bot_code"),
+        CheckConstraint("code > 0", name="code_positive"),
+        CheckConstraint("price IS NULL OR price > 0", name="price_positive"),
+        CheckConstraint("media_kind IN ('video', 'document')", name="media_kind_valid"),
+        Index(
+            "ix_movies_bot_available", "bot_id", "id", postgresql_where=text("deleted_at IS NULL")
+        ),
+    )
+
+
+class MovieAccessCodeModel(TimestampMixin, Base):
+    """One-time access codes. Only a keyed digest and the ciphertext are stored."""
+
+    __tablename__ = "movie_access_codes"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    bot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"))
+    movie_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("movies.id", ondelete="CASCADE"))
+    digest: Mapped[str] = mapped_column(String(64))
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    source: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    issued_to: Mapped[int | None] = mapped_column(BigInteger)
+    redeemed_by: Mapped[int | None] = mapped_column(BigInteger)
+    redeemed_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("bot_id", "digest", name="uq_movie_access_codes_bot_digest"),
+        CheckConstraint("status IN ('issued', 'redeemed', 'revoked')", name="status_valid"),
+        CheckConstraint("source IN ('admin', 'purchase')", name="source_valid"),
+        CheckConstraint(
+            "(status = 'redeemed') = (redeemed_by IS NOT NULL AND redeemed_at IS NOT NULL)",
+            name="redeemed_iff_redeemer",
+        ),
+        # "Did this user unlock this movie?" and per-movie counts.
+        Index("ix_movie_access_codes_movie_redeemer", "movie_id", "redeemed_by"),
+    )
+
+
+class MoviePurchaseModel(TimestampMixin, Base):
+    """Purchases paid into the bot owner's own Checkout.uz shop."""
+
+    __tablename__ = "movie_purchases"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    bot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"))
+    movie_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("movies.id", ondelete="CASCADE"))
+    buyer_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16))
+    external_id: Mapped[str | None] = mapped_column(String(128))
+    pay_url: Mapped[str | None] = mapped_column(String(512))
+    expires_at: Mapped[datetime]
+    paid_at: Mapped[datetime | None]
+    access_code_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("movie_access_codes.id", ondelete="RESTRICT")
+    )
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="amount_positive"),
+        CheckConstraint("status IN ('pending', 'paid', 'failed', 'expired')", name="status_valid"),
+        CheckConstraint(
+            "(status = 'paid') = (paid_at IS NOT NULL AND access_code_id IS NOT NULL)",
+            name="paid_iff_code",
+        ),
+        # A provider payment settles at most one purchase.
+        UniqueConstraint("external_id", name="uq_movie_purchases_external_id"),
+        UniqueConstraint("access_code_id", name="uq_movie_purchases_access_code_id"),
+        # One open invoice per buyer and movie: a double tap reuses it.
+        Index(
+            "uq_movie_purchases_pending",
+            "bot_id",
+            "buyer_telegram_id",
+            "movie_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_movie_purchases_bot_status", "bot_id", "status"),
+    )
+
+
+class TenantPaymentAccountModel(TimestampMixin, Base):
+    """A bot owner's own Checkout.uz shop key, AES-GCM encrypted."""
+
+    __tablename__ = "tenant_payment_accounts"
+
+    bot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bots.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(String(16), server_default="checkout")
+    api_key_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    key_fingerprint: Mapped[str] = mapped_column(String(16))
+
+    __table_args__ = (CheckConstraint("provider IN ('checkout')", name="provider_valid"),)

@@ -30,5 +30,8 @@ def settings() -> Settings:
             platform_webhook_secret=SecretStr("s" * 32),
             tenant_webhook_key=SecretStr("w" * 32),
         ),
-        security=SecuritySettings(token_encryption_key=SecretStr(TEST_ENCRYPTION_KEY)),
+        security=SecuritySettings(
+            token_encryption_key=SecretStr(TEST_ENCRYPTION_KEY),
+            access_code_key=SecretStr("a" * 32),
+        ),
     )

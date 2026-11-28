@@ -8,6 +8,12 @@ from ebuilder.infrastructure.db.repositories.bots import SqlBotRepository
 from ebuilder.infrastructure.db.repositories.deposits import SqlDepositRepository
 from ebuilder.infrastructure.db.repositories.feedback import SqlFeedbackRepository
 from ebuilder.infrastructure.db.repositories.members import SqlTenantMemberRepository
+from ebuilder.infrastructure.db.repositories.movies import (
+    SqlAccessCodeRepository,
+    SqlMoviePurchaseRepository,
+    SqlMovieRepository,
+    SqlPaymentAccountRepository,
+)
 from ebuilder.infrastructure.db.repositories.users import SqlUserRepository
 
 if TYPE_CHECKING:
@@ -25,6 +31,10 @@ class _Active:
     ledger: SqlLedger
     members: SqlTenantMemberRepository
     feedback: SqlFeedbackRepository
+    movies: SqlMovieRepository
+    access_codes: SqlAccessCodeRepository
+    movie_purchases: SqlMoviePurchaseRepository
+    payment_accounts: SqlPaymentAccountRepository
 
 
 class SqlAlchemyUnitOfWork:
@@ -62,6 +72,22 @@ class SqlAlchemyUnitOfWork:
     def feedback(self) -> SqlFeedbackRepository:
         return self._require().feedback
 
+    @property
+    def movies(self) -> SqlMovieRepository:
+        return self._require().movies
+
+    @property
+    def access_codes(self) -> SqlAccessCodeRepository:
+        return self._require().access_codes
+
+    @property
+    def movie_purchases(self) -> SqlMoviePurchaseRepository:
+        return self._require().movie_purchases
+
+    @property
+    def payment_accounts(self) -> SqlPaymentAccountRepository:
+        return self._require().payment_accounts
+
     async def __aenter__(self) -> Self:
         if self._active is not None:
             raise RuntimeError("unit of work is already active; nested use is not supported")
@@ -74,6 +100,10 @@ class SqlAlchemyUnitOfWork:
             ledger=SqlLedger(session),
             members=SqlTenantMemberRepository(session),
             feedback=SqlFeedbackRepository(session),
+            movies=SqlMovieRepository(session),
+            access_codes=SqlAccessCodeRepository(session),
+            movie_purchases=SqlMoviePurchaseRepository(session),
+            payment_accounts=SqlPaymentAccountRepository(session),
         )
         return self
 

@@ -54,7 +54,7 @@ def tenant() -> TenantBot:
 @pytest.fixture
 def open_chat(
     settings: Settings, db: FakeDatabase, clock: FakeClock, tenant: TenantBot
-) -> Callable[[Callable[[], Router]], AsyncIterator[Conversation]]:
+) -> Callable[..., AsyncIterator[Conversation]]:
     """Factory: a conversation with a tenant bot built from ``make_router``."""
 
     class Fakes(Provider):
@@ -66,8 +66,11 @@ def open_chat(
         def the_clock(self) -> Clock:
             return clock
 
-    async def _open(make_router: Callable[[], Router]) -> AsyncIterator[Conversation]:
-        container = build_container(settings, Fakes(), TenantsProvider())
+    async def _open(
+        make_router: Callable[[], Router], *extra: Provider
+    ) -> AsyncIterator[Conversation]:
+        """``extra`` providers come last, so they may override earlier bindings."""
+        container = build_container(settings, Fakes(), TenantsProvider(), *extra)
         dispatcher = build_tenant_dispatchers(container, MemoryStorage(), {"t": make_router})["t"]
         yield Conversation(dispatcher, recording_bot(tenant.token), context={"tenant": tenant})
         await container.close()

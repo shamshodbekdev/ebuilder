@@ -42,3 +42,10 @@ class TelegramBotApi(Protocol):
     ) -> None: ...
 
     async def delete_webhook(self, token: str, *, drop_pending_updates: bool = False) -> None: ...
+
+    async def send_message(self, token: str, chat_id: int, text: str) -> None:
+        """Send an HTML message from any bot (notifications outside a conversation).
+
+        Raises ``TelegramApiError`` if Telegram refuses, e.g. because the user blocked the bot.
+        """
+        ...

@@ -90,6 +90,8 @@ class SecuritySettings(BaseModel):
     token_encryption_key: SecretStr
     # Previous keys, still accepted for decryption during a key rotation (comma-separated).
     token_encryption_retired_keys: Annotated[list[SecretStr], NoDecode] = []
+    # HMAC key for movie access-code digests. Rotating it invalidates every unredeemed code.
+    access_code_key: SecretStr = Field(min_length=32)
 
     @field_validator("token_encryption_key")
     @classmethod

@@ -31,7 +31,7 @@ async def client() -> AsyncIterator[CheckoutUzClient]:
         return_url="https://t.me/ebuilder_bot",  # type: ignore[arg-type]
     )
     async with httpx.AsyncClient() as http:
-        yield CheckoutUzClient(settings, http)
+        yield CheckoutUzClient.from_settings(settings, http)
 
 
 def created(amount: int = 50_000) -> dict[str, object]:

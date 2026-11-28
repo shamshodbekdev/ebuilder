@@ -14,7 +14,13 @@ from ebuilder import __version__
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.config import Environment, Settings
 from ebuilder.presentation.api.middleware import RequestContextMiddleware
-from ebuilder.presentation.api.routes import health, payments, platform_webhook, telegram_webhook
+from ebuilder.presentation.api.routes import (
+    health,
+    movie_payments,
+    payments,
+    platform_webhook,
+    telegram_webhook,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -79,6 +85,8 @@ def create_app(
     app.include_router(health.router)
     app.include_router(platform_webhook.router)  # before the tenant catch-all route
     app.include_router(telegram_webhook.router)
+    # Movie purchases are paid into owners' own shops: always routed, with or without ours.
+    app.include_router(movie_payments.router)
     if settings.checkout is not None:
         app.include_router(payments.router)
     setup_dishka(container, app)

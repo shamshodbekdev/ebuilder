@@ -1,4 +1,4 @@
-"""Minimal Telegram Bot API client for platform operations (getMe, setWebhook, deleteWebhook).
+"""Minimal Telegram Bot API client for platform operations (getMe, webhooks, notifications).
 
 This is deliberately separate from aiogram, which handles *conversations*. These calls run
 for many different tokens, so a shared ``httpx.AsyncClient`` beats creating an aiogram ``Bot``
@@ -75,6 +75,18 @@ class TelegramHttpBotApi:
 
     async def delete_webhook(self, token: str, *, drop_pending_updates: bool = False) -> None:
         await self._call(token, "deleteWebhook", {"drop_pending_updates": drop_pending_updates})
+
+    async def send_message(self, token: str, chat_id: int, text: str) -> None:
+        await self._call(
+            token,
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            },
+        )
 
     async def _call(self, token: str, method: str, payload: dict[str, Any]) -> Any:
         if not TOKEN_PATTERN.match(token):

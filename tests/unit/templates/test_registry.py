@@ -12,3 +12,9 @@ def test_every_registered_template_is_sold() -> None:
 def test_router_factories_build_fresh_routers() -> None:
     for make in TEMPLATE_ROUTERS.values():
         assert make() is not make()
+
+
+def test_every_sold_template_is_implemented() -> None:
+    # A template sold without an implementation would take money and serve nothing.
+    sold = {t.code for t in DEFAULT_CATALOG.templates}
+    assert sold == set(TEMPLATE_ROUTERS)
