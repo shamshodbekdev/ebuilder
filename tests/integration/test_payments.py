@@ -83,12 +83,17 @@ async def test_concurrent_humo_allocations_get_distinct_amounts(
     make_user: Callable[..., Awaitable[User]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Squeeze 20 parallel deposits into a 25-value tail space: the DB must keep them unique."""
+    """Squeeze 20 parallel deposits into a 60-value tail space: the DB must keep them unique.
+
+    The space is small enough to force many collisions (and savepoint retries), yet large enough
+    that a request exhausting all 20 attempts is vanishingly unlikely (< 1e-6). With 25 values
+    the last requests saw so few free amounts that the test failed by chance in ~1 of 10 runs.
+    """
     user = await make_user()
     assert user.id
     uid = user.id
     real_randbelow = policy.secrets.randbelow
-    monkeypatch.setattr(policy.secrets, "randbelow", lambda _: real_randbelow(25))
+    monkeypatch.setattr(policy.secrets, "randbelow", lambda _: real_randbelow(60))
 
     def make() -> CreateHumoDeposit:
         return CreateHumoDeposit(
