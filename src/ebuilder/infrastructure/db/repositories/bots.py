@@ -24,8 +24,16 @@ class SqlBotRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get(self, bot_id: BotId) -> Bot | None:
-        row = await self._session.get(BotModel, bot_id)
+    async def get(self, bot_id: BotId, *, for_update: bool = False) -> Bot | None:
+        if for_update:
+            row = await self._session.scalar(
+                select(BotModel)
+                .where(BotModel.id == bot_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        else:
+            row = await self._session.get(BotModel, bot_id)
         return _to_entity(row) if row else None
 
     async def get_by_webhook_id(self, webhook_id: str) -> Bot | None:

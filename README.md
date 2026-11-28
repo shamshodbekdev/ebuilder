@@ -305,6 +305,13 @@ message (via the outbox) commit together, and the bot's webhook is removed so Te
 sending updates. The bot's settings and data are kept. Rows are claimed with
 `FOR UPDATE SKIP LOCKED`, so overlapping runs never suspend or notify twice.
 
+Owners renew from **📋 My bots → 🔄 Renew**, choosing a plan paid from their balance. Time
+left on the subscription is kept, and a suspended bot restarts from the moment of renewal.
+The price comes from the catalog, the bot row is locked so concurrent renewals each add
+their full period, and the ledger debit is keyed by the button tapped, so a double tap
+charges once. Renewing a suspended bot re-registers its webhook before charging, so a
+Telegram failure costs nothing, and the bot is back online as soon as the payment commits.
+
 Every day at 09:00 (Tashkent) the admin set in `TELEGRAM__ADMIN_ID` gets a summary: active
 bots, bots expiring within 3 days, bots suspended in the last 24 hours, and deposits received.
 The admin must have started the platform bot once, because Telegram does not let bots message
@@ -326,6 +333,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | HUMO Auto Pay listener | ✅ |
 | Deposit notifications (outbox) | ✅ |
 | Subscription expiry, admin daily summary | ✅ |
+| Subscription renewal | ✅ |
 | Bot construction flow + templates | ⏳ |
 
 ## Contributing

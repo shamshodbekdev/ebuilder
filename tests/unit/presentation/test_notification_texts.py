@@ -48,12 +48,14 @@ def test_every_kind_is_translated() -> None:
         (
             "uz",
             "⏸ <b>@shop_bot</b> to'xtatildi: obuna muddati 28.11.2026 05:00 da tugadi.\n\n"
-            "Bot sozlamalari va ma'lumotlari saqlanadi. Obunani uzaytirsangiz, bot yana ishlaydi.",
+            "Bot sozlamalari va ma'lumotlari saqlanadi. Qayta ishga tushirish uchun "
+            "«📋 Botlarim» bo'limida «🔄 uzaytirish» tugmasini bosing.",
         ),
         (
             "ru",
             "⏸ <b>@shop_bot</b> приостановлен: подписка закончилась 28.11.2026 05:00.\n\n"
-            "Настройки и данные бота сохранены. Продлите подписку, и бот снова заработает.",
+            "Настройки и данные бота сохранены. Чтобы снова запустить бота, нажмите "
+            "«🔄 Продлить» в разделе «📋 Мои боты».",
         ),
     ],
 )

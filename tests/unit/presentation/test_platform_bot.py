@@ -34,6 +34,8 @@ from ebuilder.infrastructure.security.token_cipher import AesGcmTokenCipher
 from ebuilder.presentation.telegram.platform.callbacks import (
     LanguageCb,
     PlanCb,
+    RenewCb,
+    RenewPlanCb,
     TemplateCb,
     TopupCb,
 )
@@ -306,3 +308,102 @@ async def test_cancel_leaves_any_flow(chat: Conversation, world: World) -> None:
     assert world.db.state.users[next(iter(world.db.state.users))].telegram_id == TelegramUserId(
         4242
     )
+
+
+async def own_bot(chat: Conversation, world: World) -> str:
+    """Create the user's feedback bot through the real flow; returns its id."""
+    await chat.say("/start")
+    world.fund(4242, PRICE)
+    await chat.press(PlanCb(template="feedback", plan="1m").pack())
+    await chat.say(TOKEN)
+    [bot] = world.db.state.bots.values()
+    return str(bot.id)
+
+
+async def test_renew_from_my_bots(chat: Conversation, world: World) -> None:
+    bot_id = await own_bot(chat, world)
+    world.fund(4242, PRICE)
+    await chat.say(t("uz", "menu.my_bots"))
+    markup = chat.session.last_message().reply_markup
+    assert markup is not None
+    [[button]] = markup.inline_keyboard  # type: ignore[union-attr]
+    assert button.text == "🔄 @my_feedback_bot - uzaytirish"
+    assert button.callback_data == RenewCb(bot=bot_id).pack()
+
+    await chat.press(button.callback_data)
+    card = chat.session.last_message()
+    assert "@my_feedback_bot" in card.text
+    assert t("uz", "bots.status.active") in card.text
+
+    await chat.press(RenewPlanCb(bot=bot_id, plan="1m").pack())
+    [bot] = world.db.state.bots.values()
+    assert bot.paid_until == world.clock.now() + 2 * DEFAULT_CATALOG.plan("1m").period
+    assert world.db.balance(bot.owner_id) == 0
+    done = chat.session.of(EditMessageText)[-1].text
+    assert done.startswith("✅ @my_feedback_bot obunasi")
+    assert t("uz", "bots.reactivated").strip() not in done
+
+
+async def test_renewing_a_suspended_bot_revives_it(chat: Conversation, world: World) -> None:
+    bot_id = await own_bot(chat, world)
+    [bot] = world.db.state.bots.values()
+    bot.status = BotStatus.SUSPENDED
+    world.telegram.webhooks.clear()
+    world.fund(4242, PRICE)
+
+    await chat.press(RenewPlanCb(bot=bot_id, plan="1m").pack())
+
+    assert world.db.state.bots[bot.id].status is BotStatus.ACTIVE
+    assert TOKEN in world.telegram.webhooks
+    assert t("uz", "bots.reactivated").strip() in chat.session.of(EditMessageText)[-1].text
+
+
+async def test_double_tap_charges_once(chat: Conversation, world: World) -> None:
+    bot_id = await own_bot(chat, world)
+    world.fund(4242, PRICE * 2)
+    plan = RenewPlanCb(bot=bot_id, plan="1m").pack()
+    await chat.press(plan, message_id=500)
+    await chat.press(plan, message_id=500)
+    [bot] = world.db.state.bots.values()
+    assert world.db.balance(bot.owner_id) == PRICE.tiyin
+    assert chat.session.last_message().text == t("uz", "error.renewal_already_applied")
+
+
+async def test_renewal_without_funds_is_explained(chat: Conversation, world: World) -> None:
+    bot_id = await own_bot(chat, world)
+    await chat.press(RenewPlanCb(bot=bot_id, plan="1m").pack())
+    assert chat.session.last_message().text == t("uz", "error.insufficient_funds")
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        RenewCb(bot="00000000-0000-0000-0000-000000000000").pack(),
+        RenewCb(bot="not-a-uuid").pack(),
+        RenewPlanCb(bot="not-a-uuid", plan="1m").pack(),
+    ],
+)
+async def test_forged_renewals_change_nothing(
+    chat: Conversation, world: World, forged: str
+) -> None:
+    await own_bot(chat, world)
+    world.fund(4242, PRICE)
+    chat.session.clear()
+    await chat.press(forged)
+    [bot] = world.db.state.bots.values()
+    assert world.db.balance(bot.owner_id) == PRICE.tiyin
+    assert chat.session.of(SendMessage) == []
+
+
+async def test_someone_elses_bot_cannot_be_renewed(chat: Conversation, world: World) -> None:
+    bot_id = await own_bot(chat, world)
+    intruder = chat.as_user(5151, "Intruder")
+    await intruder.say("/start")
+    world.fund(5151, PRICE)
+    chat.session.clear()
+    await intruder.press(RenewCb(bot=bot_id).pack())
+    assert chat.session.of(SendMessage) == []  # no renewal card for someone else's bot
+    await intruder.press(RenewPlanCb(bot=bot_id, plan="1m").pack())
+    assert chat.session.last_message().text == t("uz", "error.not_found")
+    [bot] = world.db.state.bots.values()
+    assert bot.paid_until == world.clock.now() + DEFAULT_CATALOG.plan("1m").period

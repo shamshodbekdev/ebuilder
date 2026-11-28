@@ -51,7 +51,10 @@ class UserRepository(Protocol):
 
 
 class BotRepository(Protocol):
-    async def get(self, bot_id: BotId) -> Bot | None: ...
+    async def get(self, bot_id: BotId, *, for_update: bool = False) -> Bot | None:
+        """Load a bot. ``for_update`` locks the row until the unit of work ends, which
+        serialises renewals (and the expiry job) for the same bot."""
+        ...
 
     async def get_by_webhook_id(self, webhook_id: str) -> Bot | None: ...
 

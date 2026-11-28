@@ -12,6 +12,8 @@ from aiogram.types import (
 from ebuilder.presentation.telegram.platform.callbacks import (
     LanguageCb,
     PlanCb,
+    RenewCb,
+    RenewPlanCb,
     TemplateCb,
     TopupCb,
 )
@@ -20,6 +22,7 @@ from ebuilder.presentation.telegram.platform.texts import LANGUAGE_NAMES, t
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from ebuilder.application.users.account import BotSummary
     from ebuilder.domain.bots.catalog import Catalog, Template
 
 
@@ -64,6 +67,39 @@ def plans(lang: str, catalog: Catalog, template: Template) -> InlineKeyboardMark
                 InlineKeyboardButton(
                     text=label,
                     callback_data=PlanCb(template=template.code, plan=plan.code).pack(),
+                )
+            ]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def renewable(lang: str, bots: Iterable[BotSummary]) -> InlineKeyboardMarkup | None:
+    """One "Renew" button per bot that can be renewed; None if there are none."""
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=t(lang, "bots.renew_button", username=bot.username),
+                callback_data=RenewCb(bot=str(bot.bot_id)).pack(),
+            )
+        ]
+        for bot in bots
+        if bot.status.value in {"active", "suspended"}
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+def renewal_plans(
+    lang: str, catalog: Catalog, template: Template, bot_id: str
+) -> InlineKeyboardMarkup:
+    rows = []
+    for plan in catalog.plans:
+        label = t(lang, "bots.plan_button", months=plan.months, price=template.price(plan))
+        if plan.discount_percent:
+            label += t(lang, "bots.plan_discount", discount=plan.discount_percent)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=label, callback_data=RenewPlanCb(bot=bot_id, plan=plan.code).pack()
                 )
             ]
         )

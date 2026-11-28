@@ -15,6 +15,15 @@ class PlanCb(CallbackData, prefix="plan"):
     plan: str
 
 
+class RenewCb(CallbackData, prefix="renew"):
+    bot: str  # bot UUID; ownership is re-checked server-side
+
+
+class RenewPlanCb(CallbackData, prefix="rplan"):
+    bot: str
+    plan: str
+
+
 class TopupCb(CallbackData, prefix="topup"):
     provider: str
 

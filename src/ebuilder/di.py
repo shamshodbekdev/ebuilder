@@ -23,6 +23,7 @@ from ebuilder import __version__
 from ebuilder.application.bots.catalog import DEFAULT_CATALOG
 from ebuilder.application.bots.create_bot import CreateBot
 from ebuilder.application.bots.expiry import SuspendExpiredBots
+from ebuilder.application.bots.renew_bot import RenewBot
 from ebuilder.application.bots.resolve_tenant import ResolveTenantBot
 from ebuilder.application.bots.webhooks import BotWebhooks
 from ebuilder.application.notifications.daily_summary import QueueDailySummary
@@ -347,6 +348,18 @@ class BotsProvider(Provider):
         clock: Clock,
     ) -> CreateBot:
         return CreateBot(uow, telegram, cipher, webhooks, catalog, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def renew_bot(
+        self,
+        uow: UnitOfWork,
+        telegram: TelegramBotApi,
+        cipher: TokenCipher,
+        webhooks: BotWebhooks,
+        catalog: Catalog,
+        clock: Clock,
+    ) -> RenewBot:
+        return RenewBot(uow, telegram, cipher, webhooks, catalog, clock)
 
     @provide(scope=Scope.REQUEST)
     def suspend_expired(

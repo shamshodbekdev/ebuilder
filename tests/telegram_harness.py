@@ -134,7 +134,9 @@ class Conversation:
         await self._feed({"update_id": next(self._ids), "message": message})
         return message_id
 
-    async def press(self, callback_data: str) -> None:
+    async def press(self, callback_data: str, *, message_id: int | None = None) -> None:
+        """Tap an inline button; ``message_id`` names the message it sits on (to tap the
+        same button twice), defaulting to a fresh one."""
         update_id = next(self._ids)
         await self._feed(
             {
@@ -145,7 +147,7 @@ class Conversation:
                     "from": self._from(),
                     "data": callback_data,
                     "message": {
-                        "message_id": update_id,
+                        "message_id": message_id or update_id,
                         # date 0 would make aiogram treat it as an InaccessibleMessage
                         "date": 1,
                         "chat": {"id": self.user_id, "type": "private"},

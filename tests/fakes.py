@@ -145,7 +145,7 @@ class _Bots:
     def __init__(self, s: _State) -> None:
         self._s = s
 
-    async def get(self, bot_id: BotId) -> Bot | None:
+    async def get(self, bot_id: BotId, *, for_update: bool = False) -> Bot | None:
         return copy.deepcopy(self._s.bots.get(bot_id))
 
     async def get_by_webhook_id(self, webhook_id: str) -> Bot | None:

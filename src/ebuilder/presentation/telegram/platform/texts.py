@@ -30,7 +30,8 @@ _UZ: dict[str, str] = {
     ),
     "notify.bot_suspended": (
         "⏸ <b>@{username}</b> to'xtatildi: obuna muddati {paid_until} da tugadi.\n\n"
-        "Bot sozlamalari va ma'lumotlari saqlanadi. Obunani uzaytirsangiz, bot yana ishlaydi."
+        "Bot sozlamalari va ma'lumotlari saqlanadi. Qayta ishga tushirish uchun "
+        "«📋 Botlarim» bo'limida «🔄 uzaytirish» tugmasini bosing."
     ),
     "notify.daily_summary": (
         "📊 <b>Kunlik hisobot · {day}</b>\n\n"
@@ -90,6 +91,20 @@ _UZ: dict[str, str] = {
     "error.invalid_bot_token": "❌ Token noto'g'ri yoki bekor qilingan. @BotFather dan tekshiring.",
     "error.bot_already_registered": "ℹ️ Bu bot allaqachon eBuilder'ga ulangan.",
     "error.bot_provisioning_failed": "⚠️ Telegram bilan bog'lanib bo'lmadi. Qayta urinib ko'ring.",
+    "error.bot_not_renewable": "❌ Bu botni uzaytirib bo'lmaydi.",
+    "error.renewal_already_applied": "ℹ️ Bu uzaytirish allaqachon amalga oshirilgan.",
+    "error.not_found": "❌ Topilmadi.",
+    "bots.renew_button": "🔄 @{username} - uzaytirish",
+    "bots.renew_card": (
+        "🔄 <b>@{username}</b> obunasini uzaytirish\n"
+        "Hozir: {status} · {paid_until} gacha\n\n"
+        "Tarifni tanlang (to'lov balansdan yechiladi):"
+    ),
+    "bots.renewed": (
+        "✅ @{username} obunasi {paid_until} gacha uzaytirildi.\n"
+        "Yechildi: {price} · Balans: {balance}"
+    ),
+    "bots.reactivated": "\n▶️ Bot yana ishga tushdi.",
     "error.deposit_amount_out_of_range": "❌ Summa {min} dan {max} gacha bo'lishi kerak.",
     "error.humo_amounts_exhausted": "⚠️ Hozir juda ko'p to'lovlar kutilmoqda. Birozdan so'ng urinib ko'ring.",
     "error.payment_gateway": "⚠️ To'lov tizimi vaqtincha ishlamayapti. Keyinroq urinib ko'ring.",
@@ -115,7 +130,8 @@ _RU: dict[str, str] = {
     ),
     "notify.bot_suspended": (
         "⏸ <b>@{username}</b> приостановлен: подписка закончилась {paid_until}.\n\n"
-        "Настройки и данные бота сохранены. Продлите подписку, и бот снова заработает."
+        "Настройки и данные бота сохранены. Чтобы снова запустить бота, нажмите "
+        "«🔄 Продлить» в разделе «📋 Мои боты»."
     ),
     "notify.daily_summary": (
         "📊 <b>Ежедневный отчёт · {day}</b>\n\n"
@@ -173,6 +189,19 @@ _RU: dict[str, str] = {
     "error.invalid_bot_token": "❌ Токен неверный или отозван. Проверьте в @BotFather.",
     "error.bot_already_registered": "ℹ️ Этот бот уже подключён к eBuilder.",
     "error.bot_provisioning_failed": "⚠️ Не удалось связаться с Telegram. Попробуйте ещё раз.",
+    "error.bot_not_renewable": "❌ Этого бота нельзя продлить.",
+    "error.renewal_already_applied": "ℹ️ Это продление уже выполнено.",
+    "error.not_found": "❌ Не найдено.",
+    "bots.renew_button": "🔄 Продлить @{username}",
+    "bots.renew_card": (
+        "🔄 Продление подписки <b>@{username}</b>\n"
+        "Сейчас: {status} · до {paid_until}\n\n"
+        "Выберите тариф (оплата с баланса):"
+    ),
+    "bots.renewed": (
+        "✅ Подписка @{username} продлена до {paid_until}.\nСписано: {price} · Баланс: {balance}"
+    ),
+    "bots.reactivated": "\n▶️ Бот снова работает.",
     "error.deposit_amount_out_of_range": "❌ Сумма должна быть от {min} до {max}.",
     "error.humo_amounts_exhausted": "⚠️ Сейчас слишком много ожидающих платежей. Попробуйте позже.",
     "error.payment_gateway": "⚠️ Платёжная система временно недоступна. Попробуйте позже.",

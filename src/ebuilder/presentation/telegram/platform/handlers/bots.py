@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -11,13 +12,26 @@ from aiogram.types import CallbackQuery, Message
 from dishka.integrations.aiogram import FromDishka
 
 from ebuilder.application.bots.create_bot import CreateBot, CreateBotCommand
+from ebuilder.application.bots.renew_bot import RenewBot, RenewBotCommand
 from ebuilder.application.users.account import ListMyBots
 from ebuilder.domain.bots.catalog import Catalog
+from ebuilder.domain.bots.entities import BotId
 from ebuilder.domain.shared.errors import DomainError
 from ebuilder.domain.users.entities import User
-from ebuilder.presentation.telegram.platform.callbacks import PlanCb, TemplateCb
+from ebuilder.presentation.telegram.platform.callbacks import (
+    PlanCb,
+    RenewCb,
+    RenewPlanCb,
+    TemplateCb,
+)
 from ebuilder.presentation.telegram.platform.errors import error_text
-from ebuilder.presentation.telegram.platform.keyboards import main_menu, plans, templates
+from ebuilder.presentation.telegram.platform.keyboards import (
+    main_menu,
+    plans,
+    renewable,
+    renewal_plans,
+    templates,
+)
 from ebuilder.presentation.telegram.platform.states import CreateBotFlow
 from ebuilder.presentation.telegram.platform.texts import menu_labels, t
 
@@ -139,7 +153,77 @@ async def my_bots(
             status=t(lang, f"bots.status.{bot.status.value}"),
             paid_until=_date(bot.paid_until),
         )
-    await message.answer(text, reply_markup=main_menu(lang))
+    # The reply keyboard stays; the inline one offers renewal right under the list.
+    await message.answer(text, reply_markup=renewable(lang, bots) or main_menu(lang))
+
+
+async def choose_renewal_plan(
+    query: CallbackQuery,
+    callback_data: RenewCb,
+    user: User,
+    lang: str,
+    list_bots: FromDishka[ListMyBots],
+    catalog: FromDishka[Catalog],
+) -> None:
+    await query.answer()
+    assert user.id is not None
+    # Only the requester's own bots are listed, so a forged id simply matches nothing.
+    bot = next((b for b in await list_bots(user.id) if str(b.bot_id) == callback_data.bot), None)
+    if bot is None or query.message is None:
+        return
+    template = catalog.template(bot.template_code)
+    await query.message.answer(
+        t(
+            lang,
+            "bots.renew_card",
+            username=bot.username,
+            status=t(lang, f"bots.status.{bot.status.value}"),
+            paid_until=_date(bot.paid_until),
+        ),
+        reply_markup=renewal_plans(lang, catalog, template, str(bot.bot_id)),
+    )
+
+
+async def renew(
+    query: CallbackQuery,
+    callback_data: RenewPlanCb,
+    user: User,
+    lang: str,
+    renew_bot: FromDishka[RenewBot],
+) -> None:
+    await query.answer()
+    message = query.message
+    if not isinstance(message, Message):
+        return
+    try:
+        bot_id = BotId(UUID(callback_data.bot))
+    except ValueError:
+        return
+    assert user.id is not None
+    try:
+        renewed = await renew_bot(
+            RenewBotCommand(
+                owner_id=user.id,
+                bot_id=bot_id,
+                plan_code=callback_data.plan,
+                # One charge per button: a double tap on the same plan is a no-op.
+                request_id=f"{message.chat.id}:{message.message_id}:{callback_data.plan}",
+            )
+        )
+    except DomainError as exc:
+        await message.answer(error_text(lang, exc))
+        return
+    text = t(
+        lang,
+        "bots.renewed",
+        username=renewed.username,
+        paid_until=_date(renewed.paid_until),
+        price=renewed.price,
+        balance=renewed.balance_after,
+    )
+    if renewed.reactivated:
+        text += t(lang, "bots.reactivated")
+    await message.edit_text(text)  # also removes the plan buttons
 
 
 def build_router() -> Router:
@@ -150,4 +234,6 @@ def build_router() -> Router:
     router.callback_query.register(ask_token, PlanCb.filter())
     router.message.register(receive_token, CreateBotFlow.waiting_token, F.text)
     router.message.register(my_bots, F.text.in_(menu_labels("menu.my_bots")))
+    router.callback_query.register(choose_renewal_plan, RenewCb.filter())
+    router.callback_query.register(renew, RenewPlanCb.filter())
     return router
