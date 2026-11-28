@@ -10,6 +10,7 @@ import respx
 from ebuilder.application.ports.telegram import (
     BotIdentity,
     InvalidBotTokenError,
+    RecipientUnavailableError,
     TelegramApiError,
 )
 from ebuilder.infrastructure.telegram.bot_api import TelegramHttpBotApi
@@ -144,3 +145,34 @@ async def test_send_message_to_user_who_blocked_the_bot(api: TelegramHttpBotApi)
     )
     with pytest.raises(TelegramApiError):
         await api.send_message(TOKEN, 7, "hi")
+
+
+@pytest.mark.parametrize(
+    ("status", "description"),
+    [
+        (403, "Forbidden: bot was blocked by the user"),
+        (403, "Forbidden: user is deactivated"),
+        (400, "Bad Request: chat not found"),
+    ],
+)
+@respx.mock
+async def test_unreachable_recipient_is_distinguished(
+    api: TelegramHttpBotApi, status: int, description: str
+) -> None:
+    respx.post(f"{API}/sendMessage").mock(
+        return_value=httpx.Response(status, json={"ok": False, "description": description})
+    )
+    with pytest.raises(RecipientUnavailableError):
+        await api.send_message(TOKEN, 42, "hi")
+
+
+@respx.mock
+async def test_other_bad_requests_are_plain_api_errors(api: TelegramHttpBotApi) -> None:
+    respx.post(f"{API}/sendMessage").mock(
+        return_value=httpx.Response(
+            400, json={"ok": False, "description": "Bad Request: can't parse entities"}
+        )
+    )
+    with pytest.raises(TelegramApiError) as caught:
+        await api.send_message(TOKEN, 42, "<b>")
+    assert not isinstance(caught.value, RecipientUnavailableError)

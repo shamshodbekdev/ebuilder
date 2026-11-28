@@ -12,6 +12,7 @@ if TYPE_CHECKING:
         MovieRepository,
         PaymentAccountRepository,
     )
+    from ebuilder.application.ports.notifications import NotificationRepository
     from ebuilder.application.ports.repositories import (
         BotRepository,
         DepositRepository,
@@ -57,6 +58,9 @@ class UnitOfWork(Protocol):
 
     @property
     def payment_accounts(self) -> PaymentAccountRepository: ...
+
+    @property
+    def notifications(self) -> NotificationRepository: ...
 
     async def __aenter__(self) -> Self: ...
 

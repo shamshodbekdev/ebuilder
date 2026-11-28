@@ -14,6 +14,7 @@ from ebuilder.infrastructure.db.repositories.movies import (
     SqlMovieRepository,
     SqlPaymentAccountRepository,
 )
+from ebuilder.infrastructure.db.repositories.notifications import SqlNotificationRepository
 from ebuilder.infrastructure.db.repositories.users import SqlUserRepository
 
 if TYPE_CHECKING:
@@ -35,6 +36,7 @@ class _Active:
     access_codes: SqlAccessCodeRepository
     movie_purchases: SqlMoviePurchaseRepository
     payment_accounts: SqlPaymentAccountRepository
+    notifications: SqlNotificationRepository
 
 
 class SqlAlchemyUnitOfWork:
@@ -88,6 +90,10 @@ class SqlAlchemyUnitOfWork:
     def payment_accounts(self) -> SqlPaymentAccountRepository:
         return self._require().payment_accounts
 
+    @property
+    def notifications(self) -> SqlNotificationRepository:
+        return self._require().notifications
+
     async def __aenter__(self) -> Self:
         if self._active is not None:
             raise RuntimeError("unit of work is already active; nested use is not supported")
@@ -104,6 +110,7 @@ class SqlAlchemyUnitOfWork:
             access_codes=SqlAccessCodeRepository(session),
             movie_purchases=SqlMoviePurchaseRepository(session),
             payment_accounts=SqlPaymentAccountRepository(session),
+            notifications=SqlNotificationRepository(session),
         )
         return self
 

@@ -24,6 +24,7 @@ from ebuilder.application.bots.catalog import DEFAULT_CATALOG
 from ebuilder.application.bots.create_bot import CreateBot
 from ebuilder.application.bots.resolve_tenant import ResolveTenantBot
 from ebuilder.application.bots.webhooks import BotWebhooks
+from ebuilder.application.notifications.deliver import DeliverNotifications
 from ebuilder.application.payments.confirm_checkout_deposit import ConfirmCheckoutDeposit
 from ebuilder.application.payments.create_checkout_deposit import CreateCheckoutDeposit
 from ebuilder.application.payments.create_humo_deposit import CreateHumoDeposit, HumoTransferTarget
@@ -40,6 +41,7 @@ from ebuilder.application.payments.webhook_urls import (
 from ebuilder.application.ports.clock import Clock
 from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.movies import AccessCodeVault, CheckoutGatewayFactory
+from ebuilder.application.ports.notifications import NotificationRenderer
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
@@ -89,6 +91,7 @@ from ebuilder.infrastructure.payments.checkout_uz import (
 from ebuilder.infrastructure.security.access_codes import HmacAccessCodeVault
 from ebuilder.infrastructure.security.token_cipher import AesGcmTokenCipher
 from ebuilder.infrastructure.telegram.bot_api import TelegramHttpBotApi
+from ebuilder.presentation.telegram.platform.notifications import PlatformNotificationRenderer
 
 # How long a movie invoice stays payable.
 PURCHASE_TTL = timedelta(hours=1)
@@ -374,6 +377,29 @@ class BillingProvider(Provider):
         return ExpireStaleDeposits(uow, clock, grace=grace)
 
 
+class NotificationsProvider(Provider):
+    """Outbox delivery through the platform bot (run by the worker)."""
+
+    renderer = provide(PlatformNotificationRenderer, scope=Scope.APP, provides=NotificationRenderer)
+
+    @provide(scope=Scope.REQUEST)
+    def deliver(
+        self,
+        uow: UnitOfWork,
+        telegram: TelegramBotApi,
+        renderer: NotificationRenderer,
+        clock: Clock,
+        settings: Settings,
+    ) -> DeliverNotifications:
+        return DeliverNotifications(
+            uow,
+            telegram,
+            renderer,
+            clock,
+            token=settings.telegram.platform_bot_token.get_secret_value(),
+        )
+
+
 class CheckoutProvider(Provider):
     """Checkout.uz bindings; registered only when ``settings.checkout`` is configured."""
 
@@ -464,6 +490,7 @@ def default_providers(settings: Settings) -> tuple[Provider, ...]:
         TenantsProvider(),
         MoviesProvider(),
         BillingProvider(),
+        NotificationsProvider(),
     ]
     if settings.checkout is not None:
         providers.append(CheckoutProvider())

@@ -247,7 +247,7 @@ deploy/scripts/issue-cert.sh admin@example.com   # first Let's Encrypt certifica
 |---|---|---|
 | `nginx` | TLS termination, HTTP→HTTPS redirect, rate limiting, Telegram IP allow-list on `/webhook/` | `:80`, `:443` |
 | `migrate` | One-shot `alembic upgrade head`; `api` starts only after it succeeds | internal only |
-| `worker` | arq jobs: Checkout.uz reconciliation (every minute), deposit expiry (every 5 min) | outbound only |
+| `worker` | arq jobs: notification delivery (every 5 s), Checkout.uz reconciliation (every minute), deposit expiry (every 5 min) | outbound only |
 | `humo` | HUMO auto-pay listener; one replica; opt-in via `--profile humo` | outbound only |
 | `api` | FastAPI + Aiogram webhooks (non-root, read-only FS, all capabilities dropped) | internal only |
 | `postgres` | PostgreSQL 16 (SCRAM auth) | internal network, no egress |
@@ -282,6 +282,14 @@ partial unique index guarantees that no two pending HUMO deposits share an amoun
 transfer settles the deposit whose amount matches exactly. Transfers that match no deposit are
 never guessed: they are logged as `humo.unmatched_payment` for an operator.
 
+**"Balance credited" message.** Settling a deposit (either provider) writes a notification row
+in the same transaction as the ledger credit (a transactional outbox). The worker delivers it
+through the platform bot within seconds, in the user's language, with their current balance.
+A rolled-back credit never produces a message, and a message is not lost if a process dies
+right after the commit. Delivery is retried with backoff for about two hours. It stops early
+if the user blocked the bot, and respects Telegram's `retry_after`. Rows are claimed with
+`FOR UPDATE SKIP LOCKED`, so parallel workers never send the same message twice.
+
 ```bash
 # one-time: create the Telethon session (interactive; prints HUMO__SESSION_STRING)
 docker compose run --rm humo ebuilder-humo login
@@ -302,6 +310,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | Domain + database models, ledger | ✅ |
 | Checkout.uz integration | ✅ |
 | HUMO Auto Pay listener | ✅ |
+| Deposit notifications (outbox) | ✅ |
 | Bot construction flow + templates | ⏳ |
 
 ## Contributing

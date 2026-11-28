@@ -27,6 +27,7 @@ from ebuilder.application.ports.repositories import (
 from ebuilder.application.ports.telegram import (
     BotIdentity,
     InvalidBotTokenError,
+    RecipientUnavailableError,
     TelegramApiError,
 )
 from ebuilder.application.ports.tenants import DuplicateFeedbackError, DuplicateMemberError
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from ebuilder.domain.bots.entities import Bot, BotId
+    from ebuilder.domain.notifications.entities import Notification, NotificationId
 
 
 class FakeClock:
@@ -87,6 +89,7 @@ class _State:
     access_codes: dict[AccessCodeId, AccessCode] = field(default_factory=dict)
     purchases: dict[PurchaseId, MoviePurchase] = field(default_factory=dict)
     payment_accounts: dict[BotId, PaymentAccount] = field(default_factory=dict)
+    notifications: dict[NotificationId, Notification] = field(default_factory=dict)
 
 
 class FakeDatabase:
@@ -442,6 +445,10 @@ class FakeUnitOfWork:
     def payment_accounts(self) -> fakes_movies.FakePaymentAccounts:
         return fakes_movies.FakePaymentAccounts(self._require())
 
+    @property
+    def notifications(self) -> fakes_notifications.FakeNotifications:
+        return fakes_notifications.FakeNotifications(self._require())
+
     async def __aenter__(self) -> Self:
         if self._work is not None:
             raise RuntimeError("unit of work is already active")
@@ -527,6 +534,8 @@ class FakeTelegramApi:
         self.fail_get_me = False
         self.sent: list[tuple[str, int, str]] = []
         self.unreachable: set[int] = set()
+        # Raised, in order, by the next send_message calls (to script outages and limits).
+        self.send_errors: list[Exception] = []
 
     def register(self, token: str, bot_id: int, username: str) -> None:
         self.identities[token] = BotIdentity(id=bot_id, username=username, first_name=username)
@@ -556,9 +565,11 @@ class FakeTelegramApi:
 
     async def send_message(self, token: str, chat_id: int, text: str) -> None:
         if chat_id in self.unreachable:
-            raise TelegramApiError("Forbidden: bot was blocked by the user")
+            raise RecipientUnavailableError("Forbidden: bot was blocked by the user")
+        if self.send_errors:
+            raise self.send_errors.pop(0)
         self.sent.append((token, chat_id, text))
 
 
 # Imported last: fakes_movies builds on FakeCheckoutGateway defined above.
-from tests import fakes_movies  # noqa: E402
+from tests import fakes_movies, fakes_notifications  # noqa: E402

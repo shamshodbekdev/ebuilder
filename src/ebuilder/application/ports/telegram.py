@@ -25,6 +25,11 @@ class TelegramApiError(Exception):
         self.retry_after = retry_after
 
 
+class RecipientUnavailableError(TelegramApiError):
+    """The chat cannot receive messages from this bot (it was blocked, or the account was
+    deleted). Unlike other API errors, retrying will not help."""
+
+
 @dataclass(frozen=True, slots=True)
 class BotIdentity:
     id: int
@@ -46,6 +51,7 @@ class TelegramBotApi(Protocol):
     async def send_message(self, token: str, chat_id: int, text: str) -> None:
         """Send an HTML message from any bot (notifications outside a conversation).
 
-        Raises ``TelegramApiError`` if Telegram refuses, e.g. because the user blocked the bot.
+        Raises ``RecipientUnavailableError`` if the user blocked the bot or is gone, and
+        ``TelegramApiError`` for other refusals or outages.
         """
         ...

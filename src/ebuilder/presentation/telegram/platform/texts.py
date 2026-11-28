@@ -25,6 +25,9 @@ _UZ: dict[str, str] = {
     "balance.recent_header": "\n\nSo'nggi amallar:",
     "balance.entry": "\n{sign}{amount} · {kind} · {date}",
     "balance.empty": "\n\nHali amallar yo'q.",
+    "notify.deposit_credited": (
+        "✅ Hisobingiz to'ldirildi: <b>+{amount}</b>\n💰 Joriy balans: <b>{balance}</b>"
+    ),
     "topup.choose_provider": "To'lov usulini tanlang:",
     "topup.no_providers": "Hozircha to'lov usullari mavjud emas. Keyinroq urinib ko'ring.",
     "topup.provider.checkout": "💳 Click / Payme / Plum",
@@ -96,6 +99,9 @@ _RU: dict[str, str] = {
     "balance.recent_header": "\n\nПоследние операции:",
     "balance.entry": "\n{sign}{amount} · {kind} · {date}",
     "balance.empty": "\n\nОпераций пока нет.",
+    "notify.deposit_credited": (
+        "✅ Баланс пополнен: <b>+{amount}</b>\n💰 Текущий баланс: <b>{balance}</b>"
+    ),
     "topup.choose_provider": "Выберите способ оплаты:",
     "topup.no_providers": "Способы оплаты пока недоступны. Попробуйте позже.",
     "topup.provider.checkout": "💳 Click / Payme / Plum",

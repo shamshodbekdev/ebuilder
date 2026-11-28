@@ -25,6 +25,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -379,3 +380,38 @@ class TenantPaymentAccountModel(TimestampMixin, Base):
     key_fingerprint: Mapped[str] = mapped_column(String(16))
 
     __table_args__ = (CheckConstraint("provider IN ('checkout')", name="provider_valid"),)
+
+
+class NotificationModel(TimestampMixin, Base):
+    """Outbox of platform-bot messages, written in the transaction of the event they report."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32))
+    dedupe_key: Mapped[str] = mapped_column(String(128))
+    payload: Mapped[dict[str, str | int]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    next_attempt_at: Mapped[datetime]
+    sent_at: Mapped[datetime | None]
+    last_error: Mapped[str | None] = mapped_column(String(200))
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('deposit_credited')", name="kind_valid"),
+        CheckConstraint("status IN ('pending', 'sent', 'failed')", name="status_valid"),
+        CheckConstraint("(status = 'sent') = (sent_at IS NOT NULL)", name="sent_iff_sent_at"),
+        CheckConstraint("attempts >= 0", name="attempts_non_negative"),
+        # One message per reported event, however often the event is recorded.
+        UniqueConstraint("dedupe_key", name="uq_notifications_dedupe_key"),
+        # The dispatcher only ever scans pending rows, oldest due first.
+        Index(
+            "ix_notifications_due",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )

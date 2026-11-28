@@ -19,6 +19,7 @@ import structlog
 from ebuilder.application.ports.telegram import (
     BotIdentity,
     InvalidBotTokenError,
+    RecipientUnavailableError,
     TelegramApiError,
 )
 
@@ -28,7 +29,10 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 TOKEN_PATTERN = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,64}$")
-_TOKEN_REJECTED = {401, 403, 404}  # Unauthorized / bot deactivated / not found
+_TOKEN_REJECTED = {401, 404}  # Unauthorized / no such token
+# 403 concerns the chat, not the token: "bot was blocked by the user", "user is deactivated".
+_RECIPIENT_REFUSED = 403
+_CHAT_GONE = ("chat not found", "user not found")
 
 
 class TelegramHttpBotApi:
@@ -108,6 +112,11 @@ class TelegramHttpBotApi:
             raise InvalidBotTokenError("Telegram rejected the token")
         if not isinstance(body, dict) or body.get("ok") is not True:
             description = str(body.get("description", "")) if isinstance(body, dict) else ""
+            if response.status_code == _RECIPIENT_REFUSED or (
+                response.status_code == 400 and any(m in description.lower() for m in _CHAT_GONE)
+            ):
+                log.info("telegram.recipient_unavailable", method=method)
+                raise RecipientUnavailableError(f"{method}: {description[:200]}")
             params = body.get("parameters") if isinstance(body, dict) else None
             retry_after = params.get("retry_after") if isinstance(params, dict) else None
             log.warning(

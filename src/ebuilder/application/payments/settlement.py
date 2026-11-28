@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from ebuilder.domain.billing.entities import EntryKind, LedgerEntry
+from ebuilder.domain.notifications.entities import Notification
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -32,6 +33,10 @@ async def settle_deposit(
     The caller must hold a row lock on the deposit (``for_update=True``) and commit afterwards.
     The ledger entry is keyed by the deposit id, so even a logic error upstream cannot credit
     the same deposit twice.
+
+    The "balance credited" message is recorded in the same transaction (outbox), so the user
+    is told exactly when the credit commits, and the worker sends it even if this process
+    stops right after.
     """
     deposit.mark_succeeded(paid_amount=paid_amount, now=now, external_id=external_id)
     await uow.deposits.save(deposit)
@@ -45,6 +50,8 @@ async def settle_deposit(
             description=f"{deposit.provider} deposit",
         )
     )
+    if result.applied:
+        await uow.notifications.add(Notification.deposit_credited(deposit, now))
     log.info(
         "deposit.settled",
         deposit_id=str(deposit.id),
