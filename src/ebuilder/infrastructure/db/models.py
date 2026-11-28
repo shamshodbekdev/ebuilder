@@ -207,6 +207,7 @@ class TenantMemberModel(Base):
     language: Mapped[str] = mapped_column(String(8), server_default="uz")
     referrer_telegram_id: Mapped[int | None] = mapped_column(BigInteger)
     joined_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    blocked_at: Mapped[datetime | None]
 
     __table_args__ = (
         UniqueConstraint("bot_id", "telegram_user_id", name="uq_tenant_members_bot_user"),
@@ -222,4 +223,47 @@ class TenantMemberModel(Base):
             postgresql_where=text("referrer_telegram_id IS NOT NULL"),
         ),
         Index("ix_tenant_members_bot_joined", "bot_id", "joined_at"),
+    )
+
+
+class FeedbackMessageModel(TimestampMixin, Base):
+    """Messages relayed from a tenant bot's users to its owner (feedback template)."""
+
+    __tablename__ = "feedback_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    bot_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"))
+    sender_telegram_id: Mapped[int] = mapped_column(BigInteger)
+    sender_message_id: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16))
+    owner_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    answered_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'delivered', 'failed')", name="status_valid"),
+        CheckConstraint(
+            "(status = 'delivered') = (owner_message_id IS NOT NULL)",
+            name="owner_message_iff_delivered",
+        ),
+        CheckConstraint(
+            "answered_at IS NULL OR status = 'delivered'", name="answered_only_if_delivered"
+        ),
+        # A redelivered Telegram update must not relay the same message twice.
+        UniqueConstraint(
+            "bot_id",
+            "sender_telegram_id",
+            "sender_message_id",
+            name="uq_feedback_messages_sender_message",
+        ),
+        # Owner replies are resolved by the relayed copy's message id within one bot.
+        Index(
+            "uq_feedback_messages_owner_message",
+            "bot_id",
+            "owner_message_id",
+            unique=True,
+            postgresql_where=text("owner_message_id IS NOT NULL"),
+        ),
+        # The per-sender spam window.
+        Index("ix_feedback_messages_sender_recent", "bot_id", "sender_telegram_id", "created_at"),
+        Index("ix_feedback_messages_bot_created", "bot_id", "created_at"),
     )

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from ebuilder.application.ports.tenants import DuplicateMemberError
+from ebuilder.domain.shared.errors import NotFoundError
 from ebuilder.domain.tenants.members import TenantMember, parse_referrer
 
 if TYPE_CHECKING:
@@ -88,3 +89,27 @@ class JoinBot:
         if referrer is not None:
             log.info("tenant.referral_recorded", bot_id=str(cmd.bot_id))
         return JoinResult(added, is_new=True, credited_referrer=referrer)
+
+
+class SetMemberBlocked:
+    """The bot owner blocks or unblocks one of the bot's members.
+
+    Returns whether anything changed, so the caller can tell "blocked" from "already blocked".
+    """
+
+    def __init__(self, uow: UnitOfWork, clock: Clock) -> None:
+        self._uow = uow
+        self._clock = clock
+
+    async def __call__(self, bot_id: BotId, telegram_user_id: int, *, blocked: bool) -> bool:
+        async with self._uow as uow:
+            member = await uow.members.get(bot_id, telegram_user_id, for_update=True)
+            if member is None:
+                raise NotFoundError("member not found")
+            changed = member.block(self._clock.now()) if blocked else member.unblock()
+            if changed:
+                await uow.members.save(member)
+                await uow.commit()
+        if changed:
+            log.info("tenant.member_block_changed", bot_id=str(bot_id), blocked=blocked)
+        return changed

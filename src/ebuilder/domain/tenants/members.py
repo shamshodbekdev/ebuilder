@@ -28,12 +28,32 @@ class TenantMember:
     # Who invited this member. Set at most once, at first join, and never changed afterwards.
     referrer_telegram_id: int | None = None
     joined_at: datetime | None = None
+    # Set when the bot owner blocks this member (e.g. a spammer in the feedback template).
+    blocked_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.telegram_user_id <= 0:
             raise ValidationError("telegram_user_id must be positive")
         if self.referrer_telegram_id == self.telegram_user_id:
             raise ValidationError("a member cannot refer themselves")
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.blocked_at is not None
+
+    def block(self, now: datetime) -> bool:
+        """Block the member; returns False if they already were (the first time is kept)."""
+        if self.blocked_at is not None:
+            return False
+        self.blocked_at = now
+        return True
+
+    def unblock(self) -> bool:
+        """Unblock the member; returns False if they were not blocked."""
+        if self.blocked_at is None:
+            return False
+        self.blocked_at = None
+        return True
 
 
 def referral_payload(telegram_user_id: int) -> str:

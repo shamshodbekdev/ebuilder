@@ -15,7 +15,7 @@ from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
-from aiogram.types import Chat, Message, Update
+from aiogram.types import Chat, Message, MessageId, Update
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -49,6 +49,8 @@ class RecordingSession(BaseSession):
                 chat=Chat(id=chat_id, type="private"),
                 text=getattr(method, "text", None),
             ).as_(bot)  # bound like real responses, so e.g. message.edit_text() works
+        if method.__returning__ is MessageId:  # copyMessage
+            return MessageId(message_id=next(self._ids))  # type: ignore[return-value]
         return True  # type: ignore[return-value]
 
     async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncGenerator[bytes, None]:
@@ -103,20 +105,33 @@ class Conversation:
             user["language_code"] = self.language_code
         return user
 
-    async def say(self, text: str) -> int:
-        message_id = next(self._ids)
-        await self._feed(
-            {
-                "update_id": message_id,
-                "message": {
-                    "message_id": message_id,
-                    "date": 0,
-                    "chat": {"id": self.user_id, "type": "private"},
-                    "from": self._from(),
-                    "text": text,
-                },
+    async def say(self, text: str, *, reply_to: int | None = None) -> int:
+        return await self.send({"text": text}, reply_to=reply_to)
+
+    async def send(
+        self, content: dict[str, Any], *, reply_to: int | None = None, message_id: int | None = None
+    ) -> int:
+        """Send any message, e.g. ``{"photo": [...], "caption": "..."}``.
+
+        ``reply_to`` makes it a reply to that message id in this chat; ``message_id`` reuses
+        an id, which is how a redelivered Telegram update looks.
+        """
+        message_id = message_id or next(self._ids)
+        message: dict[str, Any] = {
+            "message_id": message_id,
+            "date": 0,
+            "chat": {"id": self.user_id, "type": "private"},
+            "from": self._from(),
+            **content,
+        }
+        if reply_to is not None:
+            message["reply_to_message"] = {
+                "message_id": reply_to,
+                "date": 0,
+                "chat": {"id": self.user_id, "type": "private"},
+                "text": "...",
             }
-        )
+        await self._feed({"update_id": next(self._ids), "message": message})
         return message_id
 
     async def press(self, callback_data: str) -> None:

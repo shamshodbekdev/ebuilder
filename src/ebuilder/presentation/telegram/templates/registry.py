@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ebuilder.presentation.telegram.templates import referral
+from ebuilder.presentation.telegram.templates import feedback, referral
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -13,4 +13,5 @@ if TYPE_CHECKING:
 
 TEMPLATE_ROUTERS: dict[str, Callable[[], Router]] = {
     referral.CODE: referral.build_router,
+    feedback.CODE: feedback.build_router,
 }

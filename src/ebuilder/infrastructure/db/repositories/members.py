@@ -22,13 +22,17 @@ class SqlTenantMemberRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get(self, bot_id: BotId, telegram_user_id: int) -> TenantMember | None:
-        row = await self._session.scalar(
-            select(TenantMemberModel).where(
-                TenantMemberModel.bot_id == bot_id,
-                TenantMemberModel.telegram_user_id == telegram_user_id,
-            )
+    async def get(
+        self, bot_id: BotId, telegram_user_id: int, *, for_update: bool = False
+    ) -> TenantMember | None:
+        stmt = select(TenantMemberModel).where(
+            TenantMemberModel.bot_id == bot_id,
+            TenantMemberModel.telegram_user_id == telegram_user_id,
         )
+        if for_update:
+            # populate_existing: a row already in the session must be re-read under the lock.
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        row = await self._session.scalar(stmt)
         return _to_entity(row) if row else None
 
     async def add(self, member: TenantMember) -> TenantMember:
@@ -65,6 +69,7 @@ class SqlTenantMemberRepository:
         row.first_name = member.first_name
         row.username = member.username
         row.language = member.language
+        row.blocked_at = member.blocked_at
         await self._session.flush()
 
     async def count(self, bot_id: BotId, *, joined_since: datetime | None = None) -> int:
@@ -111,4 +116,5 @@ def _to_entity(row: TenantMemberModel) -> TenantMember:
         language=row.language,
         referrer_telegram_id=row.referrer_telegram_id,
         joined_at=row.joined_at,
+        blocked_at=row.blocked_at,
     )

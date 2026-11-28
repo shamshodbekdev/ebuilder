@@ -36,7 +36,14 @@ from ebuilder.application.ports.crypto import TokenCipher
 from ebuilder.application.ports.payments import CheckoutGateway
 from ebuilder.application.ports.telegram import TelegramBotApi
 from ebuilder.application.ports.uow import UnitOfWork
-from ebuilder.application.tenants.members import JoinBot
+from ebuilder.application.tenants.feedback import (
+    AcceptFeedback,
+    FindFeedbackByOwnerMessage,
+    GetFeedbackOverview,
+    MarkFeedbackAnswered,
+    RecordFeedbackDelivery,
+)
+from ebuilder.application.tenants.members import JoinBot, SetMemberBlocked
 from ebuilder.application.tenants.referral import (
     GetAudienceStats,
     GetInvitedCount,
@@ -46,6 +53,7 @@ from ebuilder.application.users.account import GetAccountSummary, ListMyBots, Se
 from ebuilder.application.users.register_user import RegisterUser
 from ebuilder.config import CheckoutSettings, HumoSettings, Settings
 from ebuilder.domain.bots.catalog import Catalog
+from ebuilder.domain.tenants.feedback import FeedbackPolicy
 from ebuilder.infrastructure.clock import SystemClock
 from ebuilder.infrastructure.db.engine import create_engine, create_session_factory
 from ebuilder.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -154,6 +162,36 @@ class TenantsProvider(Provider):
     @provide(scope=Scope.REQUEST)
     def audience(self, uow: UnitOfWork, clock: Clock) -> GetAudienceStats:
         return GetAudienceStats(uow, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def set_blocked(self, uow: UnitOfWork, clock: Clock) -> SetMemberBlocked:
+        return SetMemberBlocked(uow, clock)
+
+    @provide(scope=Scope.APP)
+    def feedback_policy(self) -> FeedbackPolicy:
+        return FeedbackPolicy()
+
+    @provide(scope=Scope.REQUEST)
+    def accept_feedback(
+        self, uow: UnitOfWork, clock: Clock, policy: FeedbackPolicy
+    ) -> AcceptFeedback:
+        return AcceptFeedback(uow, clock, policy)
+
+    @provide(scope=Scope.REQUEST)
+    def record_delivery(self, uow: UnitOfWork) -> RecordFeedbackDelivery:
+        return RecordFeedbackDelivery(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def find_feedback(self, uow: UnitOfWork) -> FindFeedbackByOwnerMessage:
+        return FindFeedbackByOwnerMessage(uow)
+
+    @provide(scope=Scope.REQUEST)
+    def mark_answered(self, uow: UnitOfWork, clock: Clock) -> MarkFeedbackAnswered:
+        return MarkFeedbackAnswered(uow, clock)
+
+    @provide(scope=Scope.REQUEST)
+    def feedback_overview(self, uow: UnitOfWork, clock: Clock) -> GetFeedbackOverview:
+        return GetFeedbackOverview(uow, clock)
 
 
 class BotsProvider(Provider):

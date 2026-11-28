@@ -29,7 +29,7 @@ from ebuilder.application.ports.telegram import (
     InvalidBotTokenError,
     TelegramApiError,
 )
-from ebuilder.application.ports.tenants import DuplicateMemberError
+from ebuilder.application.ports.tenants import DuplicateFeedbackError, DuplicateMemberError
 from ebuilder.domain.billing.entities import (
     Balance,
     Deposit,
@@ -41,6 +41,12 @@ from ebuilder.domain.billing.entities import (
     PaymentProvider,
 )
 from ebuilder.domain.shared.money import Money
+from ebuilder.domain.tenants.feedback import (
+    Feedback,
+    FeedbackId,
+    FeedbackStats,
+    FeedbackStatus,
+)
 from ebuilder.domain.tenants.members import ReferrerRank, TenantMember
 from ebuilder.domain.users.entities import TelegramUserId, User, UserId
 
@@ -67,6 +73,7 @@ class _State:
     bots: dict[BotId, Bot] = field(default_factory=dict)
     entries: list[LedgerEntry] = field(default_factory=list)
     members: dict[tuple[BotId, int], TenantMember] = field(default_factory=dict)
+    feedback: dict[FeedbackId, Feedback] = field(default_factory=dict)
 
 
 class FakeDatabase:
@@ -270,7 +277,9 @@ class _Members:
     def __init__(self, s: _State) -> None:
         self._s = s
 
-    async def get(self, bot_id: BotId, telegram_user_id: int) -> TenantMember | None:
+    async def get(
+        self, bot_id: BotId, telegram_user_id: int, *, for_update: bool = False
+    ) -> TenantMember | None:
         return copy.deepcopy(self._s.members.get((bot_id, telegram_user_id)))
 
     async def add(self, member: TenantMember) -> TenantMember:
@@ -282,10 +291,11 @@ class _Members:
 
     async def save(self, member: TenantMember) -> None:
         stored = self._s.members[(member.bot_id, member.telegram_user_id)]
-        stored.first_name, stored.username, stored.language = (
+        stored.first_name, stored.username, stored.language, stored.blocked_at = (
             member.first_name,
             member.username,
             member.language,
+            member.blocked_at,
         )
 
     async def count(self, bot_id: BotId, *, joined_since: datetime | None = None) -> int:
@@ -314,6 +324,64 @@ class _Members:
         return [ReferrerRank(m.telegram_user_id, m.first_name, n) for m, n in ranks[:limit]]
 
 
+class _Feedback:
+    def __init__(self, s: _State) -> None:
+        self._s = s
+
+    async def add(self, feedback: Feedback) -> Feedback:
+        for f in self._s.feedback.values():
+            if (f.bot_id, f.sender_telegram_id, f.sender_message_id) == (
+                feedback.bot_id,
+                feedback.sender_telegram_id,
+                feedback.sender_message_id,
+            ):
+                raise DuplicateFeedbackError("conflict")
+        stored = copy.deepcopy(feedback)
+        stored.id = FeedbackId(len(self._s.feedback) + 1)
+        self._s.feedback[stored.id] = stored
+        return copy.deepcopy(stored)
+
+    async def get(self, feedback_id: FeedbackId) -> Feedback | None:
+        return copy.deepcopy(self._s.feedback.get(feedback_id))
+
+    async def by_owner_message(self, bot_id: BotId, owner_message_id: int) -> Feedback | None:
+        for f in self._s.feedback.values():
+            if f.bot_id == bot_id and f.owner_message_id == owner_message_id:
+                return copy.deepcopy(f)
+        return None
+
+    async def save(self, feedback: Feedback) -> None:
+        assert feedback.id in self._s.feedback
+        self._s.feedback[feedback.id] = copy.deepcopy(feedback)
+
+    async def sent_since(
+        self, bot_id: BotId, sender_telegram_id: int, since: datetime
+    ) -> Sequence[datetime]:
+        return sorted(
+            f.created_at
+            for f in self._s.feedback.values()
+            if f.bot_id == bot_id
+            and f.sender_telegram_id == sender_telegram_id
+            and f.status is not FeedbackStatus.FAILED
+            and f.created_at is not None
+            and f.created_at > since
+        )
+
+    async def stats(self, bot_id: BotId, *, since: datetime) -> FeedbackStats:
+        mine = [
+            f
+            for f in self._s.feedback.values()
+            if f.bot_id == bot_id and f.status is not FeedbackStatus.FAILED
+        ]
+        return FeedbackStats(
+            total=len(mine),
+            since=sum(1 for f in mine if f.created_at and f.created_at >= since),
+            unanswered=sum(
+                1 for f in mine if f.status is FeedbackStatus.DELIVERED and f.answered_at is None
+            ),
+        )
+
+
 class FakeUnitOfWork:
     """Works on a private copy of the database state; ``commit`` publishes it."""
 
@@ -340,6 +408,10 @@ class FakeUnitOfWork:
     @property
     def members(self) -> _Members:
         return _Members(self._require())
+
+    @property
+    def feedback(self) -> _Feedback:
+        return _Feedback(self._require())
 
     async def __aenter__(self) -> Self:
         if self._work is not None:
